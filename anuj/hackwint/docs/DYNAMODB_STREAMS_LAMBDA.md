@@ -66,6 +66,7 @@ Inline policy (`BlanketRun-ShelterRequestStreamLambdaPolicy`):
 - **`BlanketRun_ShelterRequests`:** `dynamodb:GetItem`, `dynamodb:UpdateItem`
 - **`BlanketRun_Claims`:** `dynamodb:GetItem`, `dynamodb:Query`, `dynamodb:UpdateItem`
 - **`BlanketRun_Claims/index/shelter-item-index`:** `dynamodb:Query`
+- **SQS Dead Letter Queue (`StreamDLQSendMessage`):** `sqs:SendMessage` on `arn:aws:sqs:ap-southeast-2:902785551026:BlanketRun-StreamDLQ`
 
 No `Scan`, `DeleteItem`, `PutItem`, `*`, or `AdministratorAccess` permissions are granted.
 
@@ -83,15 +84,29 @@ No `Scan`, `DeleteItem`, `PutItem`, `*`, or `AdministratorAccess` permissions ar
 | Function Response Type | `ReportBatchItemFailures` |
 | Maximum Retry Attempts | `3` |
 | Bisect Batch on Function Error | `true` |
+| OnFailure DLQ Destination | `arn:aws:sqs:ap-southeast-2:902785551026:BlanketRun-StreamDLQ` (SSE-SQS enabled, 4-day retention) |
 
 ---
 
-## 6. Retry & Partial Batch Failure Behaviour
+## 6. Retry, Partial Batch Failure & DLQ Recovery Behaviour
 
 - Every `DynamodbStreamRecord` is converted into `ShelterRequestStreamRecord` preserving `sequenceNumber`.
 - If a record fails conversion or `ClaimReviewService.reconcileRequest(...)` throws an exception, its `sequenceNumber` is returned in `StreamsEventResponse.BatchItemFailure.itemIdentifier`.
 - Successful records in the same batch are **not** marked failed and are not retried.
 - Duplicate or out-of-order retries are safe because `ClaimReviewService` acquires a per-request lease, reads `BlanketRun_ShelterRequests` with `ConsistentRead=true`, and uses conditional `UpdateItem` on `BlanketRun_Claims`.
+- If a failed record exhausts 3 retries and bisection, AWS Lambda delivers its stream metadata (including shard ID, sequence number, and table/stream ARN) to `BlanketRun-StreamDLQ`.
+
+### DLQ Inspection & Recovery Procedure
+1. **Inspect failed messages (without deleting):**
+   ```bash
+   aws sqs receive-message \
+     --queue-url https://sqs.ap-southeast-2.amazonaws.com/902785551026/BlanketRun-StreamDLQ \
+     --max-number-of-messages 10 \
+     --region ap-southeast-2 \
+     --profile anujparihar
+   ```
+2. **Diagnose root cause** in CloudWatch Logs (`/aws/lambda/BlanketRun-ShelterRequestStreamProcessor`) using the `requestContext` / `sequenceNumber` from the DLQ message.
+3. **Reconcile safely:** Because `ClaimReviewService.reconcileRequest(shelterId, itemType, null)` is idempotent and reads authoritative state from `BlanketRun_ShelterRequests`, trigger reconciliation for the affected `(shelterId, itemType)` (or replay via `ShelterRequestStreamProcessor`) after fixing the underlying cause, then delete the resolved message from `BlanketRun-StreamDLQ` using its `ReceiptHandle`.
 
 ---
 
