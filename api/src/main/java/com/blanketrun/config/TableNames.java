@@ -1,0 +1,38 @@
+package com.blanketrun.config;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+@Component
+public class TableNames {
+
+    private final String collectionPoints;
+    private final String stock;
+    private final String shelters;
+    private final String shelterRequests;
+    private final String claims;
+    private final String stockLedger;
+
+    public TableNames(
+            @Value("${dynamodb.table.collection-points:BlanketRun_CollectionPoints}") String collectionPoints,
+            @Value("${dynamodb.table.stock:BlanketRun_Stock}") String stock,
+            @Value("${dynamodb.table.shelters:BlanketRun_Shelters}") String shelters,
+            @Value("${dynamodb.table.shelter-requests:BlanketRun_ShelterRequests}") String shelterRequests,
+            @Value("${dynamodb.table.claims:BlanketRun_Claims}") String claims,
+            @Value("${dynamodb.table.stock-ledger:BlanketRun_StockLedger}") String stockLedger
+    ) {
+        this.collectionPoints = collectionPoints;
+        this.stock = stock;
+        this.shelters = shelters;
+        this.shelterRequests = shelterRequests;
+        this.claims = claims;
+        this.stockLedger = stockLedger;
+    }
+
+    public String collectionPoints() { return collectionPoints; }
+    public String stock()            { return stock; }
+    public String shelters()         { return shelters; }
+    public String shelterRequests()  { return shelterRequests; }
+    public String claims()           { return claims; }
+    public String stockLedger()      { return stockLedger; }
+}

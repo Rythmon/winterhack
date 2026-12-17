@@ -1,0 +1,27 @@
+# Build & Java/Maven
+target/
+*.jar
+*.class
+.mvn/timing.properties
+
+# AWS SAM & Secrets
+.aws-sam/
+.env
+*.env
+*credentials*
+*.pem
+
+# Python (seed scripts)
+__pycache__/
+.venv/
+venv/
+*.pyc
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.DS_Store

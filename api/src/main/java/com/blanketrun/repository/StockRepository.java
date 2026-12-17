@@ -1,0 +1,110 @@
+package com.blanketrun.repository;
+
+import com.blanketrun.config.TableNames;
+import com.blanketrun.model.Stock;
+import org.springframework.stereotype.Repository;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Key;
+import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
+import software.amazon.awssdk.enhanced.dynamodb.model.GetItemEnhancedRequest;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.*;
+
+import java.time.Instant;
+import java.util.*;
+
+@Repository
+public class StockRepository {
+    private final DynamoTxExecutor txExecutor;
+    private final DynamoDbTable<Stock> table;
+    private final TableNames tableNames;
+
+    public StockRepository(DynamoTxExecutor txExecutor,
+                           DynamoDbEnhancedClient enhancedClient,
+                           TableNames tableNames) {
+        this.txExecutor = txExecutor;
+        this.tableNames = tableNames;
+        this.table = enhancedClient.table(
+                tableNames.stock(),
+                TableSchema.fromBean(Stock.class)
+        );
+    }
+
+    public List<Stock> findByCpId(String cpId){
+        QueryConditional keyEqual = QueryConditional.keyEqualTo(
+                Key.builder().partitionValue(cpId).build()
+        );
+        return table.query(keyEqual).items().stream().toList();
+    }
+    public Optional<Stock> findByKey(String cpId, String itemType) {
+        Key key = Key.builder()
+                .partitionValue(cpId)
+                .sortValue(itemType)
+                .build();
+
+        GetItemEnhancedRequest request = GetItemEnhancedRequest.builder()
+                .key(key)
+                .consistentRead(true)
+                .build();
+        return Optional.ofNullable(table.getItem(request));
+
+    }
+
+    public List<Stock> findAll() {
+        return table.scan().items().stream().toList();
+    }
+
+    public void recordDonation(String cpId, String itemType, int qty, String actorId, String note) {
+        String now = Instant.now().toString();
+        String eventId = UUID.randomUUID().toString();
+        String eventKey = now + "#" + eventId;
+
+        Update updateStock = Update.builder()
+                .tableName(tableNames.stock())
+                .key(Map.of(
+                        "cpId", AttributeValue.fromS(cpId),
+                        "itemType", AttributeValue.fromS(itemType)
+                ))
+                .updateExpression(
+                        "SET reserved = if_not_exists(reserved, :zero), " +
+                                "delivered = if_not_exists(delivered, :zero), " +
+                                "version = if_not_exists(version, :zero) + :one, " +
+                                "updatedAt = :now " +
+                                "ADD available :q, totalDonated :q"
+                )
+                .expressionAttributeValues(Map.of(
+                        ":q", AttributeValue.fromN(String.valueOf(qty)),
+                        ":zero", AttributeValue.fromN("0"),
+                        ":one", AttributeValue.fromN("1"),
+                        ":now", AttributeValue.fromS(now)
+                ))
+                .build();
+
+        Map<String, AttributeValue> ledgerItem = new HashMap<>();
+        ledgerItem.put("cpId", AttributeValue.fromS(cpId));
+        ledgerItem.put("eventKey", AttributeValue.fromS(eventKey));
+        ledgerItem.put("eventId", AttributeValue.fromS(eventId));
+        ledgerItem.put("eventType", AttributeValue.fromS("DONATED"));
+        ledgerItem.put("itemType", AttributeValue.fromS(itemType));
+        ledgerItem.put("qty", AttributeValue.fromN(String.valueOf(qty)));
+        ledgerItem.put("actorId", AttributeValue.fromS(actorId));
+        ledgerItem.put("createdAt", AttributeValue.fromS(now));
+        if (note != null && !note.isBlank()) {
+            ledgerItem.put("note", AttributeValue.fromS(note.trim()));
+        }
+
+        Put putLedger = Put.builder()
+                .tableName(tableNames.stockLedger())
+                .item(ledgerItem)
+                .build();
+
+        txExecutor.execute(TransactWriteItemsRequest.builder()
+                .transactItems(
+                        TransactWriteItem.builder().update(updateStock).build(),
+                        TransactWriteItem.builder().put(putLedger).build()
+                )
+                .build());
+    }
+}

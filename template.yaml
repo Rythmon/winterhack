@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run Backend - Spring Boot 3 (Java 21 + SnapStart)
+
+Globals:
+  Function:
+    Runtime: java21
+    Timeout: 25
+    MemorySize: 1024
+    Architectures:
+      - x86_64
+
+Resources:
+  BlanketRunHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - Idempotency-Key
+          - X-Actor-Id
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+
+  BlanketRunApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: api/
+      Handler: com.blanketrun.StreamLambdaHandler::handleRequest
+      AutoPublishAlias: live
+      SnapStart:
+        ApplyOn: PublishedVersions
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: BlanketRun_CollectionPoints
+        - DynamoDBCrudPolicy:
+            TableName: BlanketRun_Stock
+        - DynamoDBCrudPolicy:
+            TableName: BlanketRun_Shelters
+        - DynamoDBCrudPolicy:
+            TableName: BlanketRun_ShelterRequests
+        - DynamoDBCrudPolicy:
+            TableName: BlanketRun_Claims
+        - DynamoDBCrudPolicy:
+            TableName: BlanketRun_StockLedger
+      Events:
+        ProxyApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /{proxy+}
+            Method: ANY
+        RootApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunHttpApi
+            Path: /
+            Method: ANY
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL to share with Frontend (Member 1)
+    Value: !Sub "https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  HealthUrl:
+    Description: Live health check endpoint
+    Value: !Sub "https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com/health"
+  SwaggerUiUrl:
+    Description: Live Swagger UI
+    Value: !Sub "https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com/swagger-ui/index.html"
