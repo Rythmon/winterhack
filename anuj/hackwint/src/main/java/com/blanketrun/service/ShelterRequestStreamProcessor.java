@@ -2,21 +2,19 @@ package com.blanketrun.service;
 
 import com.blanketrun.model.Claim;
 import com.blanketrun.model.ShelterRequest;
-import com.blanketrun.repository.ShelterRequestRepository;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 /**
- * Processes {@code BlanketRun_ShelterRequests} DynamoDB Streams records ({@code NEW_AND_OLD_IMAGES}),
- * re-reads the authoritative {@link ShelterRequest} from DynamoDB, and delegates excess/closed
- * claim detection to {@link ClaimReviewService}.
+ * Processes {@code BlanketRun_ShelterRequests} DynamoDB Streams records ({@code NEW_AND_OLD_IMAGES})
+ * and delegates to {@link ClaimReviewService#reconcileRequest(String, String, com.blanketrun.model.RerouteSuggestion)},
+ * which acquires the per-request lease before strongly consistently reading the authoritative state.
  */
 @Service
 public class ShelterRequestStreamProcessor {
@@ -28,13 +26,9 @@ public class ShelterRequestStreamProcessor {
     private static final Logger log = LoggerFactory.getLogger(ShelterRequestStreamProcessor.class);
 
     private final ClaimReviewService claimReviewService;
-    private final ShelterRequestRepository shelterRequestRepository;
 
-    public ShelterRequestStreamProcessor(
-            ClaimReviewService claimReviewService,
-            ShelterRequestRepository shelterRequestRepository) {
+    public ShelterRequestStreamProcessor(ClaimReviewService claimReviewService) {
         this.claimReviewService = claimReviewService;
-        this.shelterRequestRepository = shelterRequestRepository;
     }
 
     /**
@@ -132,33 +126,11 @@ public class ShelterRequestStreamProcessor {
             return -1;
         }
 
-        // Re-read authoritative ShelterRequest from DynamoDB instead of trusting stale stream image
-        Optional<ShelterRequest> latestOpt = shelterRequestRepository.findById(shelterId, itemType);
-        if (!latestOpt.isPresent()) {
-            log.warn("Skipping stream eventId={}: ShelterRequest {}#{} no longer exists",
-                    record.getEventId(), shelterId, itemType);
-            return -1;
-        }
-
-        ShelterRequest latest = latestOpt.get();
-        String authStatus = latest.getStatus();
-        int authRemainingNeed = latest.getRemainingNeed() != null ? latest.getRemainingNeed() : 0;
-        long authVersion = latest.getVersion() != null ? latest.getVersion() : newVersion;
-
-        if (!ShelterRequest.STATUS_CLOSED.equals(authStatus) && authRemainingNeed >= 0) {
-            log.info("Skipping stream eventId={}: authoritative {}#{} is {} with remainingNeed={}",
-                    record.getEventId(), shelterId, itemType, authStatus, authRemainingNeed);
-            return -1;
-        }
-
         String shelterItemKey = ShelterRequest.buildShelterItemKey(shelterId, itemType);
-        log.info("Triggering ClaimReviewService for {} using authoritative state "
-                        + "(eventId={}, authStatus={}, authRemainingNeed={}, authVersion={})",
-                shelterItemKey, record.getEventId(), authStatus, authRemainingNeed, authVersion);
+        log.info("Triggering post-lease ClaimReviewService reconciliation for {} (eventId={}, streamVersion={})",
+                shelterItemKey, record.getEventId(), newVersion);
 
-        List<Claim> flagged = claimReviewService.flagExcessClaimsForReview(
-                shelterId, itemType, authStatus, authRemainingNeed, authVersion, null
-        );
+        List<Claim> flagged = claimReviewService.reconcileRequest(shelterId, itemType, null);
         return flagged.size();
     }
 

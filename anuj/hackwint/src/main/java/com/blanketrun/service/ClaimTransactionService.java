@@ -237,7 +237,13 @@ public class ClaimTransactionService {
                     "Only CLAIMED claims can be picked up; current status is " + existing.getStatus());
         }
 
-        String nowIso = Instant.now().toString();
+        Instant now = Instant.now();
+        long nowEpoch = now.getEpochSecond();
+        if (existing.getExpiresAt() != null && existing.getExpiresAt() <= nowEpoch) {
+            throw new InvalidClaimStateException("Claim " + normClaimId + " has expired");
+        }
+
+        String nowIso = now.toString();
         String newStatusCreatedAtClaimId = Claim.buildStatusCreatedAtClaimId(
                 ClaimStatus.PICKED_UP, existing.getCreatedAt(), normClaimId
         );
@@ -246,13 +252,16 @@ public class ClaimTransactionService {
         values.put(":claimed", AttributeValue.fromS(ClaimStatus.CLAIMED.name()));
         values.put(":pickedUp", AttributeValue.fromS(ClaimStatus.PICKED_UP.name()));
         values.put(":volunteerId", AttributeValue.fromS(normVolunteerId));
+        values.put(":nowEpoch", AttributeValue.fromN(String.valueOf(nowEpoch)));
         values.put(":now", AttributeValue.fromS(nowIso));
         values.put(":statusCreatedAtClaimId", AttributeValue.fromS(newStatusCreatedAtClaimId));
 
         UpdateItemRequest updateRequest = UpdateItemRequest.builder()
                 .tableName(properties.getDynamodb().getTables().getClaims())
                 .key(Collections.singletonMap("claimId", AttributeValue.fromS(normClaimId)))
-                .conditionExpression("#status = :claimed AND volunteerId = :volunteerId")
+                .conditionExpression(
+                        "#status = :claimed AND volunteerId = :volunteerId AND expiresAt > :nowEpoch"
+                )
                 .updateExpression(
                         "SET #status = :pickedUp, pickedUpAt = :now, updatedAt = :now, "
                                 + "statusCreatedAtClaimId = :statusCreatedAtClaimId "
@@ -298,125 +307,131 @@ public class ClaimTransactionService {
                     "Only PICKED_UP claims can be delivered; current status is " + existing.getStatus());
         }
 
-        ShelterRequest shelterReq = shelterRequestRepository
-                .findById(existing.getShelterId(), existing.getItemType())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Shelter request not found for " + existing.getShelterItemKey()));
+        int maxAttempts = 3; // initial attempt + max 2 retries for ShelterRequest contention
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            ShelterRequest shelterReq = shelterRequestRepository
+                    .findByIdConsistent(existing.getShelterId(), existing.getItemType())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Shelter request not found for " + existing.getShelterItemKey()));
 
-        int qty = existing.getQty();
-        int needed = shelterReq.getNeeded() != null ? shelterReq.getNeeded() : 0;
-        int currentFulfilled = shelterReq.getFulfilled() != null ? shelterReq.getFulfilled() : 0;
-        String currentReqStatus = shelterReq.getStatus();
+            int qty = existing.getQty();
+            int needed = shelterReq.getNeeded() != null ? shelterReq.getNeeded() : 0;
+            int currentFulfilled = shelterReq.getFulfilled() != null ? shelterReq.getFulfilled() : 0;
+            String currentReqStatus = shelterReq.getStatus();
 
-        int newFulfilled = currentFulfilled + qty;
-        int newUnfulfilled = needed - newFulfilled;
-        String newReqStatus = ShelterRequestService.resolveStatus(currentReqStatus, needed, newFulfilled);
+            int newFulfilled = currentFulfilled + qty;
+            int newUnfulfilled = needed - newFulfilled;
+            String newReqStatus = ShelterRequestService.resolveStatus(currentReqStatus, needed, newFulfilled);
 
-        String nowIso = Instant.now().toString();
-        String newStatusCreatedAtClaimId = Claim.buildStatusCreatedAtClaimId(
-                ClaimStatus.DELIVERED, existing.getCreatedAt(), normClaimId
-        );
+            String nowIso = Instant.now().toString();
+            String newStatusCreatedAtClaimId = Claim.buildStatusCreatedAtClaimId(
+                    ClaimStatus.DELIVERED, existing.getCreatedAt(), normClaimId
+            );
 
-        // 1. Update Claim
-        Map<String, AttributeValue> claimValues = new HashMap<>();
-        claimValues.put(":pickedUp", AttributeValue.fromS(ClaimStatus.PICKED_UP.name()));
-        claimValues.put(":delivered", AttributeValue.fromS(ClaimStatus.DELIVERED.name()));
-        claimValues.put(":volunteerId", AttributeValue.fromS(normActorId));
-        claimValues.put(":now", AttributeValue.fromS(nowIso));
-        claimValues.put(":statusCreatedAtClaimId", AttributeValue.fromS(newStatusCreatedAtClaimId));
+            // 1. Update Claim
+            Map<String, AttributeValue> claimValues = new HashMap<>();
+            claimValues.put(":pickedUp", AttributeValue.fromS(ClaimStatus.PICKED_UP.name()));
+            claimValues.put(":delivered", AttributeValue.fromS(ClaimStatus.DELIVERED.name()));
+            claimValues.put(":volunteerId", AttributeValue.fromS(normActorId));
+            claimValues.put(":now", AttributeValue.fromS(nowIso));
+            claimValues.put(":statusCreatedAtClaimId", AttributeValue.fromS(newStatusCreatedAtClaimId));
 
-        Update claimUpdate = Update.builder()
-                .tableName(properties.getDynamodb().getTables().getClaims())
-                .key(Collections.singletonMap("claimId", AttributeValue.fromS(normClaimId)))
-                .conditionExpression("#status = :pickedUp AND volunteerId = :volunteerId")
-                .updateExpression(
-                        "SET #status = :delivered, deliveredAt = :now, updatedAt = :now, "
-                                + "statusCreatedAtClaimId = :statusCreatedAtClaimId "
-                                + "REMOVE activeExpiryPk"
-                )
-                .expressionAttributeNames(Collections.singletonMap("#status", "status"))
-                .expressionAttributeValues(claimValues)
-                .build();
+            Update claimUpdate = Update.builder()
+                    .tableName(properties.getDynamodb().getTables().getClaims())
+                    .key(Collections.singletonMap("claimId", AttributeValue.fromS(normClaimId)))
+                    .conditionExpression("#status = :pickedUp AND volunteerId = :volunteerId")
+                    .updateExpression(
+                            "SET #status = :delivered, deliveredAt = :now, updatedAt = :now, "
+                                    + "statusCreatedAtClaimId = :statusCreatedAtClaimId "
+                                    + "REMOVE activeExpiryPk"
+                    )
+                    .expressionAttributeNames(Collections.singletonMap("#status", "status"))
+                    .expressionAttributeValues(claimValues)
+                    .build();
 
-        // 2. Update Stock: reserved -= qty, delivered += qty
-        Map<String, AttributeValue> stockValues = new HashMap<>();
-        stockValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
-        stockValues.put(":zero", AttributeValue.fromN("0"));
-        stockValues.put(":now", AttributeValue.fromS(nowIso));
+            // 2. Update Stock: reserved -= qty, delivered += qty
+            Map<String, AttributeValue> stockValues = new HashMap<>();
+            stockValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
+            stockValues.put(":zero", AttributeValue.fromN("0"));
+            stockValues.put(":now", AttributeValue.fromS(nowIso));
 
-        Update stockUpdate = Update.builder()
-                .tableName(properties.getDynamodb().getTables().getStock())
-                .key(stockKey(existing.getCpId(), existing.getItemType()))
-                .conditionExpression("reserved >= :qty")
-                .updateExpression(
-                        "SET reserved = reserved - :qty, "
-                                + "delivered = if_not_exists(delivered, :zero) + :qty, "
-                                + "updatedAt = :now"
-                )
-                .expressionAttributeValues(stockValues)
-                .build();
+            Update stockUpdate = Update.builder()
+                    .tableName(properties.getDynamodb().getTables().getStock())
+                    .key(stockKey(existing.getCpId(), existing.getItemType()))
+                    .conditionExpression("reserved >= :qty")
+                    .updateExpression(
+                            "SET reserved = reserved - :qty, "
+                                    + "delivered = if_not_exists(delivered, :zero) + :qty, "
+                                    + "updatedAt = :now"
+                    )
+                    .expressionAttributeValues(stockValues)
+                    .build();
 
-        // 3. Update ShelterRequest: inTransit -= qty, fulfilled += qty, unfulfilled, status
-        Map<String, AttributeValue> reqValues = new HashMap<>();
-        reqValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
-        reqValues.put(":expectedFulfilled", AttributeValue.fromN(String.valueOf(currentFulfilled)));
-        reqValues.put(":expectedNeeded", AttributeValue.fromN(String.valueOf(needed)));
-        reqValues.put(":expectedStatus", AttributeValue.fromS(currentReqStatus));
-        reqValues.put(":newUnfulfilled", AttributeValue.fromN(String.valueOf(newUnfulfilled)));
-        reqValues.put(":newStatus", AttributeValue.fromS(newReqStatus));
-        reqValues.put(":now", AttributeValue.fromS(nowIso));
+            // 3. Update ShelterRequest: inTransit -= qty, fulfilled += qty, unfulfilled, status
+            Map<String, AttributeValue> reqValues = new HashMap<>();
+            reqValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
+            reqValues.put(":expectedFulfilled", AttributeValue.fromN(String.valueOf(currentFulfilled)));
+            reqValues.put(":expectedNeeded", AttributeValue.fromN(String.valueOf(needed)));
+            reqValues.put(":expectedStatus", AttributeValue.fromS(currentReqStatus));
+            reqValues.put(":newUnfulfilled", AttributeValue.fromN(String.valueOf(newUnfulfilled)));
+            reqValues.put(":newStatus", AttributeValue.fromS(newReqStatus));
+            reqValues.put(":now", AttributeValue.fromS(nowIso));
 
-        Update reqUpdate = Update.builder()
-                .tableName(properties.getDynamodb().getTables().getShelterRequests())
-                .key(shelterRequestKey(existing.getShelterId(), existing.getItemType()))
-                .conditionExpression(
-                        "inTransit >= :qty AND fulfilled = :expectedFulfilled "
-                                + "AND needed = :expectedNeeded AND #status = :expectedStatus"
-                )
-                .updateExpression(
-                        "SET inTransit = inTransit - :qty, fulfilled = fulfilled + :qty, "
-                                + "unfulfilled = :newUnfulfilled, #status = :newStatus, "
-                                + "updatedAt = :now"
-                )
-                .expressionAttributeNames(Collections.singletonMap("#status", "status"))
-                .expressionAttributeValues(reqValues)
-                .build();
+            Update reqUpdate = Update.builder()
+                    .tableName(properties.getDynamodb().getTables().getShelterRequests())
+                    .key(shelterRequestKey(existing.getShelterId(), existing.getItemType()))
+                    .conditionExpression(
+                            "inTransit >= :qty AND fulfilled = :expectedFulfilled "
+                                    + "AND needed = :expectedNeeded AND #status = :expectedStatus"
+                    )
+                    .updateExpression(
+                            "SET inTransit = inTransit - :qty, fulfilled = fulfilled + :qty, "
+                                    + "unfulfilled = :newUnfulfilled, #status = :newStatus, "
+                                    + "updatedAt = :now"
+                    )
+                    .expressionAttributeNames(Collections.singletonMap("#status", "status"))
+                    .expressionAttributeValues(reqValues)
+                    .build();
 
-        // 4. Put StockLedgerEntry: DELIVER#<claimId>
-        Put ledgerPut = buildLedgerPut(
-                existing.getCpId(),
-                EVENT_DELIVER,
-                normClaimId,
-                existing.getItemType(),
-                qty,
-                normActorId,
-                normClaimId,
-                existing.getShelterId(),
-                nowIso
-        );
+            // 4. Put StockLedgerEntry: DELIVER#<claimId>
+            Put ledgerPut = buildLedgerPut(
+                    existing.getCpId(),
+                    EVENT_DELIVER,
+                    normClaimId,
+                    existing.getItemType(),
+                    qty,
+                    normActorId,
+                    normClaimId,
+                    existing.getShelterId(),
+                    nowIso
+            );
 
-        TransactWriteItemsRequest txRequest = TransactWriteItemsRequest.builder()
-                .transactItems(Arrays.asList(
-                        TransactWriteItem.builder().update(claimUpdate).build(),
-                        TransactWriteItem.builder().update(stockUpdate).build(),
-                        TransactWriteItem.builder().update(reqUpdate).build(),
-                        TransactWriteItem.builder().put(ledgerPut).build()
-                ))
-                .build();
+            TransactWriteItemsRequest txRequest = TransactWriteItemsRequest.builder()
+                    .transactItems(Arrays.asList(
+                            TransactWriteItem.builder().update(claimUpdate).build(),
+                            TransactWriteItem.builder().update(stockUpdate).build(),
+                            TransactWriteItem.builder().update(reqUpdate).build(),
+                            TransactWriteItem.builder().put(ledgerPut).build()
+                    ))
+                    .build();
 
-        try {
-            dynamoDbClient.transactWriteItems(txRequest);
-        } catch (TransactionCanceledException ex) {
-            return handleTransitionCancellation(
-                    normClaimId, existing.getCpId(), EVENT_DELIVER, ClaimStatus.DELIVERED, ex);
+            try {
+                dynamoDbClient.transactWriteItems(txRequest);
+                existing.setStatus(ClaimStatus.DELIVERED);
+                existing.setDeliveredAt(nowIso);
+                existing.setUpdatedAt(nowIso);
+                existing.setStatusCreatedAtClaimId(newStatusCreatedAtClaimId);
+                existing.setActiveExpiryPk(null);
+                return existing;
+            } catch (TransactionCanceledException ex) {
+                if (attempt < maxAttempts && isOnlyShelterRequestConflict(ex.cancellationReasons())) {
+                    continue;
+                }
+                return handleTransitionCancellation(
+                        normClaimId, existing.getCpId(), EVENT_DELIVER, ClaimStatus.DELIVERED, ex);
+            }
         }
-
-        existing.setStatus(ClaimStatus.DELIVERED);
-        existing.setDeliveredAt(nowIso);
-        existing.setUpdatedAt(nowIso);
-        existing.setStatusCreatedAtClaimId(newStatusCreatedAtClaimId);
-        existing.setActiveExpiryPk(null);
-        return existing;
+        throw new ConflictException("Deliver transaction failed after retries for " + normClaimId);
     }
 
     /**
@@ -439,116 +454,122 @@ public class ClaimTransactionService {
                     "Only CLAIMED claims can be cancelled; current status is " + existing.getStatus());
         }
 
-        ShelterRequest shelterReq = shelterRequestRepository
-                .findById(existing.getShelterId(), existing.getItemType())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Shelter request not found for " + existing.getShelterItemKey()));
+        int maxAttempts = 3; // initial attempt + max 2 retries for ShelterRequest contention
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            ShelterRequest shelterReq = shelterRequestRepository
+                    .findByIdConsistent(existing.getShelterId(), existing.getItemType())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Shelter request not found for " + existing.getShelterItemKey()));
 
-        int qty = existing.getQty();
-        int needed = shelterReq.getNeeded() != null ? shelterReq.getNeeded() : 0;
-        int fulfilled = shelterReq.getFulfilled() != null ? shelterReq.getFulfilled() : 0;
-        String currentReqStatus = shelterReq.getStatus();
-        String newReqStatus = ShelterRequestService.resolveStatus(currentReqStatus, needed, fulfilled);
+            int qty = existing.getQty();
+            int needed = shelterReq.getNeeded() != null ? shelterReq.getNeeded() : 0;
+            int fulfilled = shelterReq.getFulfilled() != null ? shelterReq.getFulfilled() : 0;
+            String currentReqStatus = shelterReq.getStatus();
+            String newReqStatus = ShelterRequestService.resolveStatus(currentReqStatus, needed, fulfilled);
 
-        String nowIso = Instant.now().toString();
-        String newStatusCreatedAtClaimId = Claim.buildStatusCreatedAtClaimId(
-                ClaimStatus.CANCELLED, existing.getCreatedAt(), normClaimId
-        );
+            String nowIso = Instant.now().toString();
+            String newStatusCreatedAtClaimId = Claim.buildStatusCreatedAtClaimId(
+                    ClaimStatus.CANCELLED, existing.getCreatedAt(), normClaimId
+            );
 
-        // 1. Update Claim
-        Map<String, AttributeValue> claimValues = new HashMap<>();
-        claimValues.put(":claimed", AttributeValue.fromS(ClaimStatus.CLAIMED.name()));
-        claimValues.put(":cancelled", AttributeValue.fromS(ClaimStatus.CANCELLED.name()));
-        claimValues.put(":volunteerId", AttributeValue.fromS(normVolunteerId));
-        claimValues.put(":now", AttributeValue.fromS(nowIso));
-        claimValues.put(":statusCreatedAtClaimId", AttributeValue.fromS(newStatusCreatedAtClaimId));
+            // 1. Update Claim
+            Map<String, AttributeValue> claimValues = new HashMap<>();
+            claimValues.put(":claimed", AttributeValue.fromS(ClaimStatus.CLAIMED.name()));
+            claimValues.put(":cancelled", AttributeValue.fromS(ClaimStatus.CANCELLED.name()));
+            claimValues.put(":volunteerId", AttributeValue.fromS(normVolunteerId));
+            claimValues.put(":now", AttributeValue.fromS(nowIso));
+            claimValues.put(":statusCreatedAtClaimId", AttributeValue.fromS(newStatusCreatedAtClaimId));
 
-        Update claimUpdate = Update.builder()
-                .tableName(properties.getDynamodb().getTables().getClaims())
-                .key(Collections.singletonMap("claimId", AttributeValue.fromS(normClaimId)))
-                .conditionExpression("#status = :claimed AND volunteerId = :volunteerId")
-                .updateExpression(
-                        "SET #status = :cancelled, updatedAt = :now, "
-                                + "statusCreatedAtClaimId = :statusCreatedAtClaimId "
-                                + "REMOVE activeExpiryPk"
-                )
-                .expressionAttributeNames(Collections.singletonMap("#status", "status"))
-                .expressionAttributeValues(claimValues)
-                .build();
+            Update claimUpdate = Update.builder()
+                    .tableName(properties.getDynamodb().getTables().getClaims())
+                    .key(Collections.singletonMap("claimId", AttributeValue.fromS(normClaimId)))
+                    .conditionExpression("#status = :claimed AND volunteerId = :volunteerId")
+                    .updateExpression(
+                            "SET #status = :cancelled, updatedAt = :now, "
+                                    + "statusCreatedAtClaimId = :statusCreatedAtClaimId "
+                                    + "REMOVE activeExpiryPk"
+                    )
+                    .expressionAttributeNames(Collections.singletonMap("#status", "status"))
+                    .expressionAttributeValues(claimValues)
+                    .build();
 
-        // 2. Update Stock: reserved -= qty, available += qty
-        Map<String, AttributeValue> stockValues = new HashMap<>();
-        stockValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
-        stockValues.put(":now", AttributeValue.fromS(nowIso));
+            // 2. Update Stock: reserved -= qty, available += qty
+            Map<String, AttributeValue> stockValues = new HashMap<>();
+            stockValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
+            stockValues.put(":now", AttributeValue.fromS(nowIso));
 
-        Update stockUpdate = Update.builder()
-                .tableName(properties.getDynamodb().getTables().getStock())
-                .key(stockKey(existing.getCpId(), existing.getItemType()))
-                .conditionExpression("reserved >= :qty")
-                .updateExpression(
-                        "SET reserved = reserved - :qty, available = available + :qty, updatedAt = :now"
-                )
-                .expressionAttributeValues(stockValues)
-                .build();
+            Update stockUpdate = Update.builder()
+                    .tableName(properties.getDynamodb().getTables().getStock())
+                    .key(stockKey(existing.getCpId(), existing.getItemType()))
+                    .conditionExpression("reserved >= :qty")
+                    .updateExpression(
+                            "SET reserved = reserved - :qty, available = available + :qty, updatedAt = :now"
+                    )
+                    .expressionAttributeValues(stockValues)
+                    .build();
 
-        // 3. Update ShelterRequest: inTransit -= qty, remainingNeed += qty, status preserved/recalculated
-        Map<String, AttributeValue> reqValues = new HashMap<>();
-        reqValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
-        reqValues.put(":expectedFulfilled", AttributeValue.fromN(String.valueOf(fulfilled)));
-        reqValues.put(":expectedNeeded", AttributeValue.fromN(String.valueOf(needed)));
-        reqValues.put(":expectedStatus", AttributeValue.fromS(currentReqStatus));
-        reqValues.put(":newStatus", AttributeValue.fromS(newReqStatus));
-        reqValues.put(":now", AttributeValue.fromS(nowIso));
+            // 3. Update ShelterRequest: inTransit -= qty, remainingNeed += qty, status preserved/recalculated
+            Map<String, AttributeValue> reqValues = new HashMap<>();
+            reqValues.put(":qty", AttributeValue.fromN(String.valueOf(qty)));
+            reqValues.put(":expectedFulfilled", AttributeValue.fromN(String.valueOf(fulfilled)));
+            reqValues.put(":expectedNeeded", AttributeValue.fromN(String.valueOf(needed)));
+            reqValues.put(":expectedStatus", AttributeValue.fromS(currentReqStatus));
+            reqValues.put(":newStatus", AttributeValue.fromS(newReqStatus));
+            reqValues.put(":now", AttributeValue.fromS(nowIso));
 
-        Update reqUpdate = Update.builder()
-                .tableName(properties.getDynamodb().getTables().getShelterRequests())
-                .key(shelterRequestKey(existing.getShelterId(), existing.getItemType()))
-                .conditionExpression(
-                        "inTransit >= :qty AND fulfilled = :expectedFulfilled "
-                                + "AND needed = :expectedNeeded AND #status = :expectedStatus"
-                )
-                .updateExpression(
-                        "SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty, "
-                                + "#status = :newStatus, updatedAt = :now"
-                )
-                .expressionAttributeNames(Collections.singletonMap("#status", "status"))
-                .expressionAttributeValues(reqValues)
-                .build();
+            Update reqUpdate = Update.builder()
+                    .tableName(properties.getDynamodb().getTables().getShelterRequests())
+                    .key(shelterRequestKey(existing.getShelterId(), existing.getItemType()))
+                    .conditionExpression(
+                            "inTransit >= :qty AND fulfilled = :expectedFulfilled "
+                                    + "AND needed = :expectedNeeded AND #status = :expectedStatus"
+                    )
+                    .updateExpression(
+                            "SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty, "
+                                    + "#status = :newStatus, updatedAt = :now"
+                    )
+                    .expressionAttributeNames(Collections.singletonMap("#status", "status"))
+                    .expressionAttributeValues(reqValues)
+                    .build();
 
-        // 4. Put StockLedgerEntry: CANCEL#<claimId>
-        Put ledgerPut = buildLedgerPut(
-                existing.getCpId(),
-                EVENT_CANCEL,
-                normClaimId,
-                existing.getItemType(),
-                qty,
-                normVolunteerId,
-                normClaimId,
-                existing.getShelterId(),
-                nowIso
-        );
+            // 4. Put StockLedgerEntry: CANCEL#<claimId>
+            Put ledgerPut = buildLedgerPut(
+                    existing.getCpId(),
+                    EVENT_CANCEL,
+                    normClaimId,
+                    existing.getItemType(),
+                    qty,
+                    normVolunteerId,
+                    normClaimId,
+                    existing.getShelterId(),
+                    nowIso
+            );
 
-        TransactWriteItemsRequest txRequest = TransactWriteItemsRequest.builder()
-                .transactItems(Arrays.asList(
-                        TransactWriteItem.builder().update(claimUpdate).build(),
-                        TransactWriteItem.builder().update(stockUpdate).build(),
-                        TransactWriteItem.builder().update(reqUpdate).build(),
-                        TransactWriteItem.builder().put(ledgerPut).build()
-                ))
-                .build();
+            TransactWriteItemsRequest txRequest = TransactWriteItemsRequest.builder()
+                    .transactItems(Arrays.asList(
+                            TransactWriteItem.builder().update(claimUpdate).build(),
+                            TransactWriteItem.builder().update(stockUpdate).build(),
+                            TransactWriteItem.builder().update(reqUpdate).build(),
+                            TransactWriteItem.builder().put(ledgerPut).build()
+                    ))
+                    .build();
 
-        try {
-            dynamoDbClient.transactWriteItems(txRequest);
-        } catch (TransactionCanceledException ex) {
-            return handleTransitionCancellation(
-                    normClaimId, existing.getCpId(), EVENT_CANCEL, ClaimStatus.CANCELLED, ex);
+            try {
+                dynamoDbClient.transactWriteItems(txRequest);
+                existing.setStatus(ClaimStatus.CANCELLED);
+                existing.setUpdatedAt(nowIso);
+                existing.setStatusCreatedAtClaimId(newStatusCreatedAtClaimId);
+                existing.setActiveExpiryPk(null);
+                return existing;
+            } catch (TransactionCanceledException ex) {
+                if (attempt < maxAttempts && isOnlyShelterRequestConflict(ex.cancellationReasons())) {
+                    continue;
+                }
+                return handleTransitionCancellation(
+                        normClaimId, existing.getCpId(), EVENT_CANCEL, ClaimStatus.CANCELLED, ex);
+            }
         }
-
-        existing.setStatus(ClaimStatus.CANCELLED);
-        existing.setUpdatedAt(nowIso);
-        existing.setStatusCreatedAtClaimId(newStatusCreatedAtClaimId);
-        existing.setActiveExpiryPk(null);
-        return existing;
+        throw new ConflictException("Cancel transaction failed after retries for " + normClaimId);
     }
 
     /**
@@ -648,8 +669,12 @@ public class ClaimTransactionService {
         String claimUpdateExpr = "SET #status = :targetStatus, shelterId = :newShelterId, "
                 + "shelterItemKey = :newShelterItemKey, requestVersion = :newReqVersion, "
                 + "updatedAt = :nowIso, statusCreatedAtClaimId = :newStatusCreatedAtClaimId";
+        String claimConditionExpr = "#status = :currentStatus AND volunteerId = :volunteerId "
+                + "AND shelterId = :oldShelterId";
         if (restoredActiveExpiryPk != null) {
             claimValues.put(":activeExpiryPk", AttributeValue.fromS(restoredActiveExpiryPk));
+            claimValues.put(":nowEpoch", AttributeValue.fromN(String.valueOf(nowEpoch)));
+            claimConditionExpr += " AND expiresAt > :nowEpoch";
             claimUpdateExpr += ", activeExpiryPk = :activeExpiryPk REMOVE previousStatus, rerouteSuggestion";
         } else {
             claimUpdateExpr += " REMOVE previousStatus, rerouteSuggestion, activeExpiryPk";
@@ -658,10 +683,7 @@ public class ClaimTransactionService {
         Update claimUpdate = Update.builder()
                 .tableName(properties.getDynamodb().getTables().getClaims())
                 .key(Collections.singletonMap("claimId", AttributeValue.fromS(normClaimId)))
-                .conditionExpression(
-                        "#status = :currentStatus AND volunteerId = :volunteerId "
-                                + "AND shelterId = :oldShelterId"
-                )
+                .conditionExpression(claimConditionExpr)
                 .updateExpression(claimUpdateExpr)
                 .expressionAttributeNames(Collections.singletonMap("#status", "status"))
                 .expressionAttributeValues(claimValues)
@@ -731,6 +753,13 @@ public class ClaimTransactionService {
                         && normNewShelterId.equals(latest.getShelterId())
                         && latest.getStatus() != ClaimStatus.NEEDS_REVIEW) {
                     return latest;
+                }
+                if (latest != null
+                        && latest.getStatus() == ClaimStatus.NEEDS_REVIEW
+                        && latest.getPreviousStatus() == ClaimStatus.CLAIMED
+                        && latest.getExpiresAt() != null
+                        && latest.getExpiresAt() <= Instant.now().getEpochSecond()) {
+                    return expireNeedsReviewClaim(latest, Instant.now().getEpochSecond());
                 }
                 throw new InvalidClaimStateException(
                         "Claim " + normClaimId + " changed concurrently and cannot be rerouted", ex);
@@ -1003,6 +1032,13 @@ public class ClaimTransactionService {
             throw new ClaimOwnershipException(
                     "Volunteer " + volunteerId + " does not own claim " + claim.getClaimId());
         }
+    }
+
+    private boolean isOnlyShelterRequestConflict(List<CancellationReason> reasons) {
+        return isConditionalFailed(reasons, 2)
+                && !isConditionalFailed(reasons, 0)
+                && !isConditionalFailed(reasons, 1)
+                && !isConditionalFailed(reasons, 3);
     }
 
     private boolean isConditionalFailed(List<CancellationReason> reasons, int index) {

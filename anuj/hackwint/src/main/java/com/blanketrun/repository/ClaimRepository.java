@@ -123,7 +123,7 @@ public class ClaimRepository {
         if (pages.hasNext()) {
             return pages.next();
         }
-        return Page.create(Collections.emptyList());
+        return Page.builder(Claim.class).items(Collections.emptyList()).build();
     }
 
     /**
@@ -152,7 +152,7 @@ public class ClaimRepository {
         if (pages.hasNext()) {
             return pages.next();
         }
-        return Page.create(Collections.emptyList());
+        return Page.builder(Claim.class).items(Collections.emptyList()).build();
     }
 
     /**

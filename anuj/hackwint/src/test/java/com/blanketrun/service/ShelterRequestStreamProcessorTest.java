@@ -3,8 +3,6 @@ package com.blanketrun.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -14,15 +12,14 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.blanketrun.exception.ConflictException;
 import com.blanketrun.model.Claim;
 import com.blanketrun.model.ShelterRequest;
-import com.blanketrun.repository.ShelterRequestRepository;
 import com.blanketrun.service.ShelterRequestStreamProcessor.StreamProcessingResult;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -30,93 +27,37 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 class ShelterRequestStreamProcessorTest {
 
     private ClaimReviewService claimReviewService;
-    private ShelterRequestRepository shelterRequestRepository;
     private ShelterRequestStreamProcessor processor;
 
     @BeforeEach
     void setUp() {
         claimReviewService = mock(ClaimReviewService.class);
-        shelterRequestRepository = mock(ShelterRequestRepository.class);
-        processor = new ShelterRequestStreamProcessor(claimReviewService, shelterRequestRepository);
+        processor = new ShelterRequestStreamProcessor(claimReviewService);
     }
 
     @Test
-    void triggersReviewForClosedRequestUsingAuthoritativeDbState() {
+    void triggersPostLeaseReconciliationForClosedAndNegativeEvents() {
         Map<String, AttributeValue> oldImg = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, 5, 2L);
-        Map<String, AttributeValue> newImg = image("sh-1", "BLANKET", ShelterRequest.STATUS_CLOSED, 5, 3L);
+        Map<String, AttributeValue> closedImg = image("sh-1", "BLANKET", ShelterRequest.STATUS_CLOSED, 5, 3L);
+        Map<String, AttributeValue> minus2Img = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -2, 3L);
+        Map<String, AttributeValue> minus5Img = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -5, 4L);
 
-        when(shelterRequestRepository.findById("sh-1", "BLANKET"))
-                .thenReturn(Optional.of(authReq("sh-1", "BLANKET", ShelterRequest.STATUS_CLOSED, 5, 3L)));
-        when(claimReviewService.flagExcessClaimsForReview(
-                eq("sh-1"), eq("BLANKET"), eq("CLOSED"), eq(5), eq(3L), isNull()))
-                .thenReturn(Arrays.asList(new Claim(), new Claim()));
-
-        StreamProcessingResult result = processor.processRecords(Collections.singletonList(
-                new ShelterRequestStreamRecord("evt-1", "seq-1001", "MODIFY", oldImg, newImg)
-        ));
-
-        assertEquals(1, result.getProcessedCount());
-        assertEquals(1, result.getTriggeredCount());
-        assertEquals(2, result.getFlaggedClaimsCount());
-        assertTrue(result.getFailedSequenceNumbers().isEmpty());
-    }
-
-    @Test
-    void triggersWhenRemainingNeedChangesFromMinus2ToMinus5AndMinus5ToMinus2() {
-        // -2 -> -5
-        Map<String, AttributeValue> oldMinus2 = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -2, 2L);
-        Map<String, AttributeValue> newMinus5 = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -5, 3L);
-
-        when(shelterRequestRepository.findById("sh-1", "BLANKET"))
-                .thenReturn(Optional.of(authReq("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -5, 3L)))
-                .thenReturn(Optional.of(authReq("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -2, 4L)));
-        when(claimReviewService.flagExcessClaimsForReview(
-                eq("sh-1"), eq("BLANKET"), eq("OPEN"), eq(-5), eq(3L), isNull()))
+        when(claimReviewService.reconcileRequest(eq("sh-1"), eq("BLANKET"), isNull()))
+                .thenReturn(Arrays.asList(new Claim(), new Claim()))
                 .thenReturn(Collections.singletonList(new Claim()));
-        when(claimReviewService.flagExcessClaimsForReview(
-                eq("sh-1"), eq("BLANKET"), eq("OPEN"), eq(-2), eq(4L), isNull()))
-                .thenReturn(Collections.emptyList());
 
         StreamProcessingResult r1 = processor.processRecords(Collections.singletonList(
-                new ShelterRequestStreamRecord("evt-2", "seq-2", "MODIFY", oldMinus2, newMinus5)
+                new ShelterRequestStreamRecord("evt-1", "seq-1001", "MODIFY", oldImg, closedImg)
         ));
         assertEquals(1, r1.getTriggeredCount());
-        assertEquals(1, r1.getFlaggedClaimsCount());
+        assertEquals(2, r1.getFlaggedClaimsCount());
 
-        // -5 -> -2
-        Map<String, AttributeValue> newMinus2 = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -2, 4L);
         StreamProcessingResult r2 = processor.processRecords(Collections.singletonList(
-                new ShelterRequestStreamRecord("evt-3", "seq-3", "MODIFY", newMinus5, newMinus2)
+                new ShelterRequestStreamRecord("evt-2", "seq-1002", "MODIFY", minus2Img, minus5Img)
         ));
         assertEquals(1, r2.getTriggeredCount());
-        assertEquals(0, r2.getFlaggedClaimsCount());
-    }
-
-    @Test
-    void usesAuthoritativeDbVersionWhenStreamImageIsStaleAndSkipsIfDbRecovered() {
-        // Stream shows v2 remainingNeed=-4, but DB already moved to v5 remainingNeed=-6
-        Map<String, AttributeValue> oldImg = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, 0, 1L);
-        Map<String, AttributeValue> staleNewImg = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -4, 2L);
-
-        when(shelterRequestRepository.findById("sh-1", "BLANKET"))
-                .thenReturn(Optional.of(authReq("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, -6, 5L)))
-                .thenReturn(Optional.of(authReq("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, 3, 6L)));
-        when(claimReviewService.flagExcessClaimsForReview(
-                eq("sh-1"), eq("BLANKET"), eq("OPEN"), eq(-6), eq(5L), isNull()))
-                .thenReturn(Collections.singletonList(new Claim()));
-
-        StreamProcessingResult res1 = processor.processRecords(Collections.singletonList(
-                new ShelterRequestStreamRecord("evt-old", "seq-old", "MODIFY", oldImg, staleNewImg)
-        ));
-        assertEquals(1, res1.getTriggeredCount());
-        verify(claimReviewService).flagExcessClaimsForReview(
-                eq("sh-1"), eq("BLANKET"), eq("OPEN"), eq(-6), eq(5L), isNull());
-
-        // Duplicate delivery when DB already recovered to remainingNeed = 3 -> skipped safely
-        StreamProcessingResult res2 = processor.processRecords(Collections.singletonList(
-                new ShelterRequestStreamRecord("evt-dup", "seq-dup", "MODIFY", oldImg, staleNewImg)
-        ));
-        assertEquals(0, res2.getTriggeredCount());
+        assertEquals(1, r2.getFlaggedClaimsCount());
+        verify(claimReviewService, times(2)).reconcileRequest("sh-1", "BLANKET", null);
     }
 
     @Test
@@ -137,28 +78,20 @@ class ShelterRequestStreamProcessorTest {
 
         assertEquals(3, result.getProcessedCount());
         assertEquals(0, result.getTriggeredCount());
-        verify(claimReviewService, never()).flagExcessClaimsForReview(
-                anyString(), anyString(), anyString(), anyInt(), anyLong(), any());
+        verify(claimReviewService, never()).reconcileRequest(anyString(), anyString(), any());
     }
 
     @Test
-    void isolatesFailedRecordAndReturnsSequenceNumberNotEventId() {
+    void isolatesFailedRecordAndReturnsSequenceNumberForLeaseOrDbFailures() {
         Map<String, AttributeValue> old1 = image("sh-1", "BLANKET", ShelterRequest.STATUS_OPEN, 0, 1L);
         Map<String, AttributeValue> new1 = image("sh-1", "BLANKET", ShelterRequest.STATUS_CLOSED, 0, 2L);
 
         Map<String, AttributeValue> old2 = image("sh-2", "JACKET", ShelterRequest.STATUS_OPEN, 1, 1L);
         Map<String, AttributeValue> new2 = image("sh-2", "JACKET", ShelterRequest.STATUS_OPEN, -3, 2L);
 
-        when(shelterRequestRepository.findById("sh-1", "BLANKET"))
-                .thenReturn(Optional.of(authReq("sh-1", "BLANKET", ShelterRequest.STATUS_CLOSED, 0, 2L)));
-        when(shelterRequestRepository.findById("sh-2", "JACKET"))
-                .thenReturn(Optional.of(authReq("sh-2", "JACKET", ShelterRequest.STATUS_OPEN, -3, 2L)));
-
-        when(claimReviewService.flagExcessClaimsForReview(
-                eq("sh-1"), eq("BLANKET"), eq("CLOSED"), eq(0), eq(2L), isNull()))
-                .thenThrow(new RuntimeException("transient failure"));
-        when(claimReviewService.flagExcessClaimsForReview(
-                eq("sh-2"), eq("JACKET"), eq("OPEN"), eq(-3), eq(2L), isNull()))
+        when(claimReviewService.reconcileRequest(eq("sh-1"), eq("BLANKET"), isNull()))
+                .thenThrow(new ConflictException("lease held"));
+        when(claimReviewService.reconcileRequest(eq("sh-2"), eq("JACKET"), isNull()))
                 .thenReturn(Collections.singletonList(new Claim()));
 
         StreamProcessingResult result = processor.processRecords(Arrays.asList(
@@ -173,23 +106,7 @@ class ShelterRequestStreamProcessorTest {
                 Collections.singletonList("496500000000000000001"),
                 result.getFailedSequenceNumbers()
         );
-        verify(claimReviewService, times(2)).flagExcessClaimsForReview(
-                anyString(), anyString(), anyString(), anyInt(), anyLong(), isNull());
-    }
-
-    private ShelterRequest authReq(
-            String shelterId,
-            String itemType,
-            String status,
-            int remainingNeed,
-            long version) {
-        ShelterRequest r = new ShelterRequest();
-        r.setShelterId(shelterId);
-        r.setItemType(itemType);
-        r.setStatus(status);
-        r.setRemainingNeed(remainingNeed);
-        r.setVersion(version);
-        return r;
+        assertTrue(result.getFailedSequenceNumbers().size() == 1);
     }
 
     private Map<String, AttributeValue> image(

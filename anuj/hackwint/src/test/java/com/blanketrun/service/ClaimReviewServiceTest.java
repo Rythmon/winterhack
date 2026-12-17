@@ -21,6 +21,7 @@ import com.blanketrun.model.ClaimStatus;
 import com.blanketrun.model.RerouteSuggestion;
 import com.blanketrun.model.ShelterRequest;
 import com.blanketrun.repository.ClaimRepository;
+import com.blanketrun.repository.ShelterRequestRepository;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -42,6 +43,7 @@ class ClaimReviewServiceTest {
     private DynamoDbClient dynamoDbClient;
     private DynamoDbProperties properties;
     private ClaimRepository claimRepository;
+    private ShelterRequestRepository shelterRequestRepository;
     private ClaimReviewService reviewService;
 
     @BeforeEach
@@ -49,7 +51,10 @@ class ClaimReviewServiceTest {
         dynamoDbClient = mock(DynamoDbClient.class);
         properties = new DynamoDbProperties();
         claimRepository = mock(ClaimRepository.class);
-        reviewService = new ClaimReviewService(dynamoDbClient, properties, claimRepository);
+        shelterRequestRepository = mock(ShelterRequestRepository.class);
+        reviewService = new ClaimReviewService(
+                dynamoDbClient, properties, claimRepository, shelterRequestRepository
+        );
 
         when(claimRepository.findByShelterItemKeyAndStatusPrefixPage(any(), any(), any(), anyInt()))
                 .thenReturn(Page.create(Collections.emptyList()));
@@ -228,6 +233,47 @@ class ClaimReviewServiceTest {
 
         assertEquals(1, flagged.size());
         assertEquals("clm-2", flagged.get(0).getClaimId());
+    }
+
+    @Test
+    void reconcileRequestReadsAuthoritativeStateAfterLeaseAndReleasesLeaseInFinally() {
+        ShelterRequest postLeaseClosed = new ShelterRequest();
+        postLeaseClosed.setShelterId("sh-1");
+        postLeaseClosed.setItemType("BLANKET");
+        postLeaseClosed.setStatus(ShelterRequest.STATUS_CLOSED);
+        postLeaseClosed.setRemainingNeed(5);
+        postLeaseClosed.setVersion(5L);
+
+        ShelterRequest postLeaseRecovered = new ShelterRequest();
+        postLeaseRecovered.setShelterId("sh-1");
+        postLeaseRecovered.setItemType("BLANKET");
+        postLeaseRecovered.setStatus(ShelterRequest.STATUS_OPEN);
+        postLeaseRecovered.setRemainingNeed(3);
+        postLeaseRecovered.setVersion(6L);
+
+        Claim c1 = claim("clm-1", ClaimStatus.CLAIMED, 2);
+        when(claimRepository.findByShelterItemKeyAndStatusPrefixPage(
+                eq("sh-1#BLANKET"), eq("CLAIMED#"), isNull(), anyInt()))
+                .thenReturn(Page.create(Collections.singletonList(c1)));
+
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET"))
+                .thenReturn(Optional.of(postLeaseClosed))
+                .thenReturn(Optional.of(postLeaseRecovered));
+
+        // 1. Post-lease CLOSED state is handled
+        List<Claim> closedFlagged = reviewService.reconcileRequest("sh-1", "BLANKET", null);
+        assertEquals(1, closedFlagged.size());
+
+        // 2. Post-lease recovered (remainingNeed >= 0) -> no claims updated, lease still released
+        List<Claim> recoveredFlagged = reviewService.reconcileRequest("sh-1", "BLANKET", null);
+        assertTrue(recoveredFlagged.isEmpty());
+
+        // 3. Exception during reconciliation still releases lease safely in finally
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET"))
+                .thenThrow(new RuntimeException("db error"));
+        assertThrows(RuntimeException.class, () -> reviewService.reconcileRequest("sh-1", "BLANKET", null));
+        // Lease acquire + release happened for the failed call too
+        verify(dynamoDbClient, times(7)).updateItem(any(UpdateItemRequest.class));
     }
 
     private Claim claim(String claimId, ClaimStatus status, int qty) {

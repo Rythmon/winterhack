@@ -11,6 +11,7 @@ import software.amazon.awssdk.enhanced.dynamodb.DynamoDbIndex;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
+import software.amazon.awssdk.enhanced.dynamodb.model.GetItemEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 
@@ -38,6 +39,18 @@ public class ShelterRequestRepository {
     public Optional<ShelterRequest> findById(String shelterId, String itemType) {
         Key key = Key.builder().partitionValue(shelterId).sortValue(itemType).build();
         return Optional.ofNullable(table.getItem(key));
+    }
+
+    /**
+     * Strongly consistent base-table lookup for transaction retries and post-lease reconciliation.
+     */
+    public Optional<ShelterRequest> findByIdConsistent(String shelterId, String itemType) {
+        Key key = Key.builder().partitionValue(shelterId).sortValue(itemType).build();
+        GetItemEnhancedRequest request = GetItemEnhancedRequest.builder()
+                .key(key)
+                .consistentRead(true)
+                .build();
+        return Optional.ofNullable(table.getItem(request));
     }
 
     /**

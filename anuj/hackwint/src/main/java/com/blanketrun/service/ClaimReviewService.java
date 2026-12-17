@@ -7,6 +7,7 @@ import com.blanketrun.model.ClaimStatus;
 import com.blanketrun.model.RerouteSuggestion;
 import com.blanketrun.model.ShelterRequest;
 import com.blanketrun.repository.ClaimRepository;
+import com.blanketrun.repository.ShelterRequestRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -49,14 +50,47 @@ public class ClaimReviewService {
     private final DynamoDbClient dynamoDbClient;
     private final DynamoDbProperties properties;
     private final ClaimRepository claimRepository;
+    private final ShelterRequestRepository shelterRequestRepository;
 
     public ClaimReviewService(
             DynamoDbClient dynamoDbClient,
             DynamoDbProperties properties,
-            ClaimRepository claimRepository) {
+            ClaimRepository claimRepository,
+            ShelterRequestRepository shelterRequestRepository) {
         this.dynamoDbClient = dynamoDbClient;
         this.properties = properties;
         this.claimRepository = claimRepository;
+        this.shelterRequestRepository = shelterRequestRepository;
+    }
+
+    /**
+     * Acquires the per-request reconciliation lease, strongly consistently re-reads the
+     * authoritative {@link ShelterRequest} inside the lease, and flags only the excess claims.
+     */
+    public List<Claim> reconcileRequest(
+            String shelterId,
+            String itemType,
+            RerouteSuggestion suggestion) {
+        String shelterItemKey = Claim.buildShelterItemKey(shelterId, itemType);
+        String leaseOwner = UUID.randomUUID().toString();
+        acquireReconcileLease(shelterId, itemType, leaseOwner);
+        try {
+            Optional<ShelterRequest> latestOpt =
+                    shelterRequestRepository.findByIdConsistent(shelterId, itemType);
+            if (!latestOpt.isPresent()) {
+                log.warn("Skipping reconciliation for {}: ShelterRequest not found", shelterItemKey);
+                return new ArrayList<>();
+            }
+            ShelterRequest latest = latestOpt.get();
+            String authStatus = latest.getStatus();
+            int authRemainingNeed = latest.getRemainingNeed() != null ? latest.getRemainingNeed() : 0;
+            long authVersion = latest.getVersion() != null ? latest.getVersion() : 1L;
+            return flagExcessWithLockHeld(
+                    shelterItemKey, authStatus, authRemainingNeed, authVersion, suggestion
+            );
+        } finally {
+            releaseReconcileLease(shelterId, itemType, leaseOwner);
+        }
     }
 
     /**
@@ -79,47 +113,63 @@ public class ClaimReviewService {
         String leaseOwner = UUID.randomUUID().toString();
         acquireReconcileLease(shelterId, itemType, leaseOwner);
         try {
-            int remainingExcess;
-            if (isClosed) {
-                remainingExcess = Integer.MAX_VALUE;
-            } else {
-                int alreadyFlaggedQty = sumExistingNeedsReviewQty(shelterItemKey);
-                remainingExcess = Math.abs(remainingNeed) - alreadyFlaggedQty;
-                if (remainingExcess <= 0) {
-                    return new ArrayList<>();
-                }
+            return flagExcessWithLockHeld(
+                    shelterItemKey, requestStatus, remainingNeed, triggerVersion, suggestion
+            );
+        } finally {
+            releaseReconcileLease(shelterId, itemType, leaseOwner);
+        }
+    }
+
+    private List<Claim> flagExcessWithLockHeld(
+            String shelterItemKey,
+            String requestStatus,
+            int remainingNeed,
+            long triggerVersion,
+            RerouteSuggestion suggestion) {
+        boolean isClosed = ShelterRequest.STATUS_CLOSED.equals(requestStatus);
+        if (!isClosed && remainingNeed >= 0) {
+            return new ArrayList<>();
+        }
+
+        int remainingExcess;
+        if (isClosed) {
+            remainingExcess = Integer.MAX_VALUE;
+        } else {
+            int alreadyFlaggedQty = sumExistingNeedsReviewQty(shelterItemKey);
+            remainingExcess = Math.abs(remainingNeed) - alreadyFlaggedQty;
+            if (remainingExcess <= 0) {
+                return new ArrayList<>();
             }
+        }
 
-            List<Claim> flagged = new ArrayList<>();
+        List<Claim> flagged = new ArrayList<>();
 
-            // 1. Oldest CLAIMED claims first
-            remainingExcess = processStatusPrefix(
+        // 1. Oldest CLAIMED claims first
+        remainingExcess = processStatusPrefix(
+                shelterItemKey,
+                ClaimStatus.CLAIMED,
+                remainingExcess,
+                isClosed,
+                triggerVersion,
+                suggestion,
+                flagged
+        );
+
+        // 2. Only if closed or excess still remains, process oldest PICKED_UP claims
+        if (isClosed || remainingExcess > 0) {
+            processStatusPrefix(
                     shelterItemKey,
-                    ClaimStatus.CLAIMED,
+                    ClaimStatus.PICKED_UP,
                     remainingExcess,
                     isClosed,
                     triggerVersion,
                     suggestion,
                     flagged
             );
-
-            // 2. Only if closed or excess still remains, process oldest PICKED_UP claims
-            if (isClosed || remainingExcess > 0) {
-                processStatusPrefix(
-                        shelterItemKey,
-                        ClaimStatus.PICKED_UP,
-                        remainingExcess,
-                        isClosed,
-                        triggerVersion,
-                        suggestion,
-                        flagged
-                );
-            }
-
-            return flagged;
-        } finally {
-            releaseReconcileLease(shelterId, itemType, leaseOwner);
         }
+
+        return flagged;
     }
 
     private void acquireReconcileLease(String shelterId, String itemType, String leaseOwner) {

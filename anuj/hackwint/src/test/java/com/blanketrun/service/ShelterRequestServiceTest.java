@@ -260,4 +260,85 @@ class ShelterRequestServiceTest {
                 () -> service.upsertRequest("sh-1", "BLANKET", 10, 1L)
         );
     }
+
+    @Test
+    void closeRequestTransitionsToClosedPreservingQuantitiesAndBumpingVersion() {
+        ShelterRequest existing = new ShelterRequest();
+        existing.setShelterId("sh-1");
+        existing.setItemType("BLANKET");
+        existing.setNeeded(20);
+        existing.setFulfilled(4);
+        existing.setInTransit(6);
+        existing.setRemainingNeed(10);
+        existing.setUnfulfilled(16);
+        existing.setStatus(ShelterRequest.STATUS_OPEN);
+        existing.setVersion(2L);
+
+        when(repository.findById("sh-1", "BLANKET"))
+                .thenReturn(Optional.of(existing))
+                .thenReturn(Optional.empty());
+        when(dynamoDbClient.updateItem(any(UpdateItemRequest.class)))
+                .thenReturn(UpdateItemResponse.builder().build());
+
+        ShelterRequest closed = service.closeRequest("sh-1", "BLANKET", 2L);
+
+        assertEquals(ShelterRequest.STATUS_CLOSED, closed.getStatus());
+        assertEquals(3L, closed.getVersion());
+        assertEquals(20, closed.getNeeded());
+        assertEquals(4, closed.getFulfilled());
+        assertEquals(6, closed.getInTransit());
+        assertEquals(10, closed.getRemainingNeed());
+        assertNotNull(Instant.parse(closed.getUpdatedAt()));
+
+        ArgumentCaptor<UpdateItemRequest> captor = ArgumentCaptor.forClass(UpdateItemRequest.class);
+        verify(dynamoDbClient).updateItem(captor.capture());
+        UpdateItemRequest req = captor.getValue();
+        assertEquals("BlanketRun_ShelterRequests", req.tableName());
+        assertEquals("version = :expectedVersion AND #status <> :closedStatus", req.conditionExpression());
+        assertEquals("SET #status = :closedStatus, version = version + :one, updatedAt = :now", req.updateExpression());
+    }
+
+    @Test
+    void closeRequestRejectsStaleVersionAlreadyClosedInvalidInputsAndConcurrentFailure() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.closeRequest("sh-1", "BLANKET", 0L)
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.closeRequest("sh-1", "BLANKET", null)
+        );
+
+        when(repository.findById("sh-1", "BLANKET")).thenReturn(Optional.empty());
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> service.closeRequest("sh-1", "BLANKET", 1L)
+        );
+
+        ShelterRequest existing = new ShelterRequest();
+        existing.setShelterId("sh-1");
+        existing.setItemType("BLANKET");
+        existing.setStatus(ShelterRequest.STATUS_OPEN);
+        existing.setVersion(4L);
+        when(repository.findById("sh-1", "BLANKET")).thenReturn(Optional.of(existing));
+
+        assertThrows(
+                ConflictException.class,
+                () -> service.closeRequest("sh-1", "BLANKET", 3L)
+        );
+
+        existing.setStatus(ShelterRequest.STATUS_CLOSED);
+        assertThrows(
+                ConflictException.class,
+                () -> service.closeRequest("sh-1", "BLANKET", 4L)
+        );
+
+        existing.setStatus(ShelterRequest.STATUS_OPEN);
+        when(dynamoDbClient.updateItem(any(UpdateItemRequest.class)))
+                .thenThrow(ConditionalCheckFailedException.builder().message("race").build());
+        assertThrows(
+                ConflictException.class,
+                () -> service.closeRequest("sh-1", "BLANKET", 4L)
+        );
+    }
 }

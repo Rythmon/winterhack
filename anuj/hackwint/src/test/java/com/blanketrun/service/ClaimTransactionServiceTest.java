@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -231,11 +232,14 @@ class ClaimTransactionServiceTest {
         ArgumentCaptor<UpdateItemRequest> captor = ArgumentCaptor.forClass(UpdateItemRequest.class);
         verify(dynamoDbClient).updateItem(captor.capture());
         assertTrue(captor.getValue().updateExpression().contains("REMOVE activeExpiryPk"));
-        assertEquals("#status = :claimed AND volunteerId = :volunteerId", captor.getValue().conditionExpression());
+        assertEquals(
+                "#status = :claimed AND volunteerId = :volunteerId AND expiresAt > :nowEpoch",
+                captor.getValue().conditionExpression()
+        );
     }
 
     @Test
-    void pickupRejectsWrongVolunteerInvalidStatusAndConcurrentRace() {
+    void pickupRejectsExpiredAtOrBeforeNowWrongVolunteerInvalidStatusAndConcurrentRace() {
         Claim existing = claimed("clm-1", "vol-1", 4);
         when(claimRepository.findById("clm-1")).thenReturn(Optional.of(existing));
 
@@ -244,9 +248,18 @@ class ClaimTransactionServiceTest {
         existing.setStatus(ClaimStatus.PICKED_UP);
         assertThrows(InvalidClaimStateException.class, () -> service.pickupClaim("clm-1", "vol-1"));
 
+        // Expiry == now (or in the past) cannot be picked up
         existing.setStatus(ClaimStatus.CLAIMED);
+        existing.setExpiresAt(Instant.now().getEpochSecond());
+        assertThrows(InvalidClaimStateException.class, () -> service.pickupClaim("clm-1", "vol-1"));
+
+        existing.setExpiresAt(Instant.now().getEpochSecond() - 30L);
+        assertThrows(InvalidClaimStateException.class, () -> service.pickupClaim("clm-1", "vol-1"));
+
+        // Future expiry in Java, but expires concurrently in DynamoDB before updateItem
+        existing.setExpiresAt(Instant.now().getEpochSecond() + 600L);
         when(dynamoDbClient.updateItem(any(UpdateItemRequest.class)))
-                .thenThrow(ConditionalCheckFailedException.builder().message("race").build());
+                .thenThrow(ConditionalCheckFailedException.builder().message("expired").build());
         assertThrows(InvalidClaimStateException.class, () -> service.pickupClaim("clm-1", "vol-1"));
     }
 
@@ -265,7 +278,7 @@ class ClaimTransactionServiceTest {
         req.setStatus(ShelterRequest.STATUS_OPEN);
 
         when(claimRepository.findById("clm-1")).thenReturn(Optional.of(existing));
-        when(shelterRequestRepository.findById("sh-1", "BLANKET")).thenReturn(Optional.of(req));
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET")).thenReturn(Optional.of(req));
         when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
                 .thenReturn(TransactWriteItemsResponse.builder().build());
 
@@ -309,7 +322,7 @@ class ClaimTransactionServiceTest {
         closedReq.setStatus(ShelterRequest.STATUS_CLOSED);
 
         when(claimRepository.findById("clm-1")).thenReturn(Optional.of(existing));
-        when(shelterRequestRepository.findById("sh-1", "BLANKET")).thenReturn(Optional.of(closedReq));
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET")).thenReturn(Optional.of(closedReq));
         when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
                 .thenReturn(TransactWriteItemsResponse.builder().build());
 
@@ -349,7 +362,7 @@ class ClaimTransactionServiceTest {
         req.setStatus(ShelterRequest.STATUS_OPEN);
 
         when(claimRepository.findById("clm-1")).thenReturn(Optional.of(existing));
-        when(shelterRequestRepository.findById("sh-1", "BLANKET")).thenReturn(Optional.of(req));
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET")).thenReturn(Optional.of(req));
         when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
                 .thenReturn(TransactWriteItemsResponse.builder().build());
 
@@ -483,6 +496,104 @@ class ClaimTransactionServiceTest {
         Claim expiredResult = service.rerouteClaim("clm-nr3", "sh-2", "vol-1");
         assertEquals(ClaimStatus.EXPIRED, expiredResult.getStatus());
         assertNull(expiredResult.getActiveExpiryPk());
+
+        // 4. Expires between Java read and transaction execution -> DynamoDB index 0 fails -> expires
+        Claim nrMidRace = claimed("clm-nr4", "vol-1", 4);
+        nrMidRace.setStatus(ClaimStatus.NEEDS_REVIEW);
+        nrMidRace.setPreviousStatus(ClaimStatus.CLAIMED);
+        nrMidRace.setActiveExpiryPk(null);
+        nrMidRace.setExpiresAt(futureEpoch);
+
+        Claim nrMidRaceNowExpired = claimed("clm-nr4", "vol-1", 4);
+        nrMidRaceNowExpired.setStatus(ClaimStatus.NEEDS_REVIEW);
+        nrMidRaceNowExpired.setPreviousStatus(ClaimStatus.CLAIMED);
+        nrMidRaceNowExpired.setActiveExpiryPk(null);
+        nrMidRaceNowExpired.setExpiresAt(pastEpoch);
+
+        when(claimRepository.findById("clm-nr4"))
+                .thenReturn(Optional.of(nrMidRace))
+                .thenReturn(Optional.of(nrMidRaceNowExpired));
+        TransactionCanceledException expiredRace = TransactionCanceledException.builder()
+                .cancellationReasons(Arrays.asList(
+                        CancellationReason.builder().code("ConditionalCheckFailed").build(),
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("None").build()
+                ))
+                .message("expired mid-flight")
+                .build();
+        when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(expiredRace)
+                .thenReturn(TransactWriteItemsResponse.builder().build());
+
+        Claim midRaceResult = service.rerouteClaim("clm-nr4", "sh-2", "vol-1");
+        assertEquals(ClaimStatus.EXPIRED, midRaceResult.getStatus());
+    }
+
+    @Test
+    void deliverAndCancelRetryBoundedlyOnlyOnShelterRequestContention() {
+        // 1. Concurrent delivery contention on ShelterRequest (index 2) -> retries with fresh fulfilled and succeeds
+        Claim p1 = claimed("clm-del", "vol-1", 3);
+        p1.setStatus(ClaimStatus.PICKED_UP);
+        ShelterRequest req1 = request("sh-1", "BLANKET", 10, 0, 6, 4, ShelterRequest.STATUS_OPEN, 1L);
+        ShelterRequest req2 = request("sh-1", "BLANKET", 10, 3, 3, 4, ShelterRequest.STATUS_OPEN, 1L);
+
+        when(claimRepository.findById("clm-del")).thenReturn(Optional.of(p1));
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET"))
+                .thenReturn(Optional.of(req1))
+                .thenReturn(Optional.of(req2));
+
+        TransactionCanceledException shelterConflict = TransactionCanceledException.builder()
+                .cancellationReasons(Arrays.asList(
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("ConditionalCheckFailed").build(),
+                        CancellationReason.builder().code("None").build()
+                ))
+                .message("shelter conflict")
+                .build();
+        when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(shelterConflict)
+                .thenReturn(TransactWriteItemsResponse.builder().build());
+
+        Claim delivered = service.deliverClaim("clm-del", "vol-1");
+        assertEquals(ClaimStatus.DELIVERED, delivered.getStatus());
+        verify(dynamoDbClient, times(2)).transactWriteItems(any(TransactWriteItemsRequest.class));
+
+        // 2. Retry limit respected (max 3 total attempts -> ConflictException)
+        Claim p2 = claimed("clm-del2", "vol-1", 3);
+        p2.setStatus(ClaimStatus.PICKED_UP);
+        when(claimRepository.findById("clm-del2")).thenReturn(Optional.of(p2));
+        when(shelterRequestRepository.findByIdConsistent("sh-1", "BLANKET"))
+                .thenReturn(Optional.of(req1));
+        when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(shelterConflict);
+        assertThrows(ConflictException.class, () -> service.deliverClaim("clm-del2", "vol-1"));
+        verify(dynamoDbClient, times(5)).transactWriteItems(any(TransactWriteItemsRequest.class));
+
+        // 3. Stock failure (index 1) is NOT retried
+        TransactionCanceledException stockFail = TransactionCanceledException.builder()
+                .cancellationReasons(Arrays.asList(
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("ConditionalCheckFailed").build(),
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("None").build()
+                ))
+                .message("stock")
+                .build();
+        Claim c1 = claimed("clm-can1", "vol-1", 3);
+        when(claimRepository.findById("clm-can1")).thenReturn(Optional.of(c1));
+        when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(stockFail);
+        assertThrows(ConflictException.class, () -> service.cancelClaim("clm-can1", "vol-1"));
+        verify(dynamoDbClient, times(6)).transactWriteItems(any(TransactWriteItemsRequest.class));
+
+        // 4. Cancel retries on index 2 contention and succeeds
+        when(dynamoDbClient.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(shelterConflict)
+                .thenReturn(TransactWriteItemsResponse.builder().build());
+        Claim cancelled = service.cancelClaim("clm-can1", "vol-1");
+        assertEquals(ClaimStatus.CANCELLED, cancelled.getStatus());
+        verify(dynamoDbClient, times(8)).transactWriteItems(any(TransactWriteItemsRequest.class));
     }
 
     @Test
@@ -552,7 +663,7 @@ class ClaimTransactionServiceTest {
         claim.setCreatedAtClaimId("2026-12-17T08:00:00Z#" + claimId);
         claim.setStatusCreatedAtClaimId("CLAIMED#2026-12-17T08:00:00Z#" + claimId);
         claim.setActiveExpiryPk(Claim.computeActiveExpiryPk(claimId, ClaimStatus.CLAIMED));
-        claim.setExpiresAt(1797496200L);
+        claim.setExpiresAt(Instant.now().getEpochSecond() + 1800L);
         return claim;
     }
 }

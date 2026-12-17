@@ -60,6 +60,75 @@ public class ShelterRequestService {
         return updateRequest(normalizedShelterId, normalizedItemType, needed, expectedVersion);
     }
 
+    /**
+     * Explicitly closes an existing shelter request using optimistic locking
+     * ({@code expectedVersion}). Preserves {@code needed}, {@code fulfilled}, {@code inTransit},
+     * {@code remainingNeed}, and {@code unfulfilled}; increments {@code version} so the
+     * DynamoDB Streams processor handles downstream {@code NEEDS_REVIEW} flagging.
+     */
+    public ShelterRequest closeRequest(
+            String shelterId,
+            String itemType,
+            Long expectedVersion) {
+        String normalizedShelterId = requireNonBlank(shelterId, "shelterId");
+        String normalizedItemType = requireNonBlank(itemType, "itemType");
+        if (expectedVersion == null || expectedVersion <= 0L) {
+            throw new IllegalArgumentException("expectedVersion must be greater than zero");
+        }
+
+        String shelterItemKey = ShelterRequest.buildShelterItemKey(normalizedShelterId, normalizedItemType);
+        ShelterRequest existing = shelterRequestRepository.findById(normalizedShelterId, normalizedItemType)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Shelter request not found for " + shelterItemKey));
+
+        long currentVersion = existing.getVersion() != null ? existing.getVersion() : 0L;
+        if (currentVersion != expectedVersion) {
+            throw new ConflictException(
+                    "Stale expectedVersion for " + shelterItemKey
+                            + ": expected " + expectedVersion + " but found " + currentVersion);
+        }
+        if (ShelterRequest.STATUS_CLOSED.equals(existing.getStatus())) {
+            throw new ConflictException("Shelter request is already CLOSED for " + shelterItemKey);
+        }
+
+        String nowIso = Instant.now().toString();
+        String tableName = properties.getDynamodb().getTables().getShelterRequests();
+
+        Map<String, AttributeValue> key = new HashMap<>();
+        key.put("shelterId", AttributeValue.fromS(normalizedShelterId));
+        key.put("itemType", AttributeValue.fromS(normalizedItemType));
+
+        Map<String, AttributeValue> values = new HashMap<>();
+        values.put(":closedStatus", AttributeValue.fromS(ShelterRequest.STATUS_CLOSED));
+        values.put(":expectedVersion", AttributeValue.fromN(String.valueOf(expectedVersion)));
+        values.put(":one", AttributeValue.fromN("1"));
+        values.put(":now", AttributeValue.fromS(nowIso));
+
+        UpdateItemRequest closeUpdate = UpdateItemRequest.builder()
+                .tableName(tableName)
+                .key(key)
+                .conditionExpression("version = :expectedVersion AND #status <> :closedStatus")
+                .updateExpression("SET #status = :closedStatus, version = version + :one, updatedAt = :now")
+                .expressionAttributeNames(Collections.singletonMap("#status", "status"))
+                .expressionAttributeValues(values)
+                .build();
+
+        try {
+            dynamoDbClient.updateItem(closeUpdate);
+        } catch (ConditionalCheckFailedException ex) {
+            throw new ConflictException(
+                    "Concurrent update conflict closing " + shelterItemKey, ex);
+        }
+
+        return shelterRequestRepository.findById(normalizedShelterId, normalizedItemType)
+                .orElseGet(() -> {
+                    existing.setStatus(ShelterRequest.STATUS_CLOSED);
+                    existing.setVersion(expectedVersion + 1);
+                    existing.setUpdatedAt(nowIso);
+                    return existing;
+                });
+    }
+
     private ShelterRequest createRequest(String shelterId, String itemType, int needed) {
         String nowIso = Instant.now().toString();
         String status = resolveStatus(null, needed, 0);
