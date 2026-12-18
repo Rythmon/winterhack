@@ -3,7 +3,7 @@
 Spring Boot 3 (Java 21) + AWS Lambda (SnapStart) + DynamoDB.
 
 ## Structure
-- `api/` — Spring Boot REST API
+- `server/` — Spring Boot REST API
 - `stream-processor/` — DynamoDB Streams Lambda (mid-route shelter changes)
 - `scripts/` — Demo seed and reset scripts
 - `docs/` — OpenAPI export & Postman collection
@@ -12,5 +12,5 @@ Spring Boot 3 (Java 21) + AWS Lambda (SnapStart) + DynamoDB.
 
 ## Local Run
 ```bash
-cd api && AWS_DYNAMODB_ENDPOINT=http://localhost:8000 mvn -Plocal spring-boot:run
+cd server && AWS_DYNAMODB_ENDPOINT=http://localhost:8000 mvn -Plocal spring-boot:run
 ```

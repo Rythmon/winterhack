@@ -9,7 +9,7 @@ docker restart dynamodb-local && sleep 3
 DYNAMODB_ENDPOINT=http://localhost:8000 /opt/anaconda3/bin/python scripts/seed.py
 ```
 
-In a separate terminal inside `api/`:
+In a separate terminal inside `server/`:
 
 ```bash
 AWS_DYNAMODB_ENDPOINT=http://localhost:8000 mvn -Plocal spring-boot:run
