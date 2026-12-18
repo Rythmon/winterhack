@@ -1,3 +1,4 @@
+import argparse
 import os
 import uuid
 from datetime import datetime, timezone
@@ -8,26 +9,47 @@ from botocore.exceptions import ClientError
 REGION = os.getenv("AWS_REGION", "ap-south-1")
 ENDPOINT = os.getenv("DYNAMODB_ENDPOINT")
 
-kwargs = {"region_name": REGION}
-if ENDPOINT:
-    kwargs.update({
-        "endpoint_url": ENDPOINT,
-        "aws_access_key_id": "local",
-        "aws_secret_access_key": "local",
-    })
 
-dynamodb = boto3.resource("dynamodb", **kwargs)
-now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+def build_dynamodb_resource():
+    kwargs = {"region_name": REGION}
+    if ENDPOINT:
+        kwargs.update({
+            "endpoint_url": ENDPOINT,
+            "aws_access_key_id": "local",
+            "aws_secret_access_key": "local",
+        })
+    return boto3.resource("dynamodb", **kwargs)
 
 
-def ensure_table(name: str, pk: str, sk: str | None = None, gsis: list[dict] | None = None):
+def register_attr(attr_defs: dict[str, str], attr_name: str, attr_type: str) -> None:
+    if attr_type not in ("S", "N", "B"):
+        raise ValueError(f"Unsupported DynamoDB key type '{attr_type}' for '{attr_name}'")
+    existing = attr_defs.get(attr_name)
+    if existing is not None and existing != attr_type:
+        raise ValueError(
+            f"Conflicting types for attribute '{attr_name}': '{existing}' vs '{attr_type}'"
+        )
+    attr_defs[attr_name] = attr_type
+
+
+def ensure_table(
+    dynamodb,
+    name: str,
+    pk: str,
+    sk: str | None = None,
+    pk_type: str = "S",
+    sk_type: str = "S",
+    gsis: list[dict] | None = None,
+) -> None:
     key_schema = [{"AttributeName": pk, "KeyType": "HASH"}]
-    attr_defs = {pk: "S"}
+    attr_defs: dict[str, str] = {}
+    register_attr(attr_defs, pk, pk_type)
+
     if sk:
         key_schema.append({"AttributeName": sk, "KeyType": "RANGE"})
-        attr_defs[sk] = "S"
+        register_attr(attr_defs, sk, sk_type)
 
-    params = {
+    params: dict = {
         "TableName": name,
         "KeySchema": key_schema,
         "BillingMode": "PAY_PER_REQUEST",
@@ -37,10 +59,10 @@ def ensure_table(name: str, pk: str, sk: str | None = None, gsis: list[dict] | N
         gsi_defs = []
         for gsi in gsis:
             gsi_keys = [{"AttributeName": gsi["pk"], "KeyType": "HASH"}]
-            attr_defs[gsi["pk"]] = "S"
+            register_attr(attr_defs, gsi["pk"], gsi.get("pk_type", "S"))
             if gsi.get("sk"):
                 gsi_keys.append({"AttributeName": gsi["sk"], "KeyType": "RANGE"})
-                attr_defs[gsi["sk"]] = "S"
+                register_attr(attr_defs, gsi["sk"], gsi.get("sk_type", "S"))
             gsi_defs.append({
                 "IndexName": gsi["name"],
                 "KeySchema": gsi_keys,
@@ -53,33 +75,55 @@ def ensure_table(name: str, pk: str, sk: str | None = None, gsis: list[dict] | N
     ]
 
     try:
-        dynamodb.create_table(**params)
-        print(f"Created table {name}")
+        table = dynamodb.create_table(**params)
+        print(f"Creating table {name} ...")
+        table.wait_until_exists()
+        print(f"Table {name} is ACTIVE")
     except ClientError as e:
         if e.response["Error"]["Code"] != "ResourceInUseException":
             raise
+        print(f"Table {name} already exists (skipped creation; schema/GSIs not altered)")
 
 
-def put_items(table_name: str, items: list[dict]):
+def ensure_all_tables(dynamodb) -> None:
+    ensure_table(dynamodb, "BlanketRun_CollectionPoints", "cpId")
+    ensure_table(dynamodb, "BlanketRun_Shelters", "shelterId")
+    ensure_table(dynamodb, "BlanketRun_Stock", "cpId", "itemType")
+    ensure_table(dynamodb, "BlanketRun_StockLedger", "cpId", "eventKey")
+    ensure_table(
+        dynamodb,
+        "BlanketRun_ShelterRequests",
+        "shelterId",
+        "itemType",
+        gsis=[{"name": "status-index", "pk": "status", "sk": "shelterId"}],
+    )
+    ensure_table(
+        dynamodb,
+        "BlanketRun_Claims",
+        "claimId",
+        gsis=[
+            {"name": "volunteerId-index", "pk": "volunteerId", "sk": "createdAt"},
+            {
+                "name": "status-expires-index",
+                "pk": "status",
+                "sk": "expiresAt",
+                "sk_type": "N",
+            },
+            {"name": "shelter-item-index", "pk": "shelterItemKey", "sk": "status"},
+        ],
+    )
+    ensure_table(dynamodb, "BlanketRun_Idempotency", "scopedKey")
+
+
+def put_items(dynamodb, table_name: str, items: list[dict]) -> None:
     table = dynamodb.Table(table_name)
     for item in items:
         table.put_item(Item=item)
     print(f"Seeded {len(items)} items into {table_name}")
 
 
-def seed():
-    if ENDPOINT:
-        print(f"Using local DynamoDB at {ENDPOINT}")
-        ensure_table("BlanketRun_CollectionPoints", "cpId")
-        ensure_table("BlanketRun_Shelters", "shelterId")
-        ensure_table("BlanketRun_Stock", "cpId", "itemType")
-        ensure_table("BlanketRun_StockLedger", "cpId", "eventKey")
-        ensure_table(
-                    "BlanketRun_ShelterRequests",
-                    "shelterId",
-                    "itemType",
-                    gsis=[{"name": "status-index", "pk": "status"}],
-                )
+def seed_data(dynamodb) -> None:
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     collection_points = [
         {
@@ -107,7 +151,7 @@ def seed():
             "active": True,
         },
     ]
-    put_items("BlanketRun_CollectionPoints", collection_points)
+    put_items(dynamodb, "BlanketRun_CollectionPoints", collection_points)
 
     shelters = [
         {
@@ -138,7 +182,7 @@ def seed():
             "urgency": 3,
         },
     ]
-    put_items("BlanketRun_Shelters", shelters)
+    put_items(dynamodb, "BlanketRun_Shelters", shelters)
 
     stock_items = [
         {
@@ -192,7 +236,7 @@ def seed():
             "updatedAt": now,
         },
     ]
-    put_items("BlanketRun_Stock", stock_items)
+    put_items(dynamodb, "BlanketRun_Stock", stock_items)
 
     ledger_items = []
     for s in stock_items:
@@ -208,60 +252,90 @@ def seed():
             "createdAt": now,
             "note": "Initial seeded inventory",
         })
-    put_items("BlanketRun_StockLedger", ledger_items)
+    put_items(dynamodb, "BlanketRun_StockLedger", ledger_items)
 
     shelter_requests = [
-            {
-                "shelterId": "sh-1",
-                "itemType": "BLANKET",
-                "needed": 40,
-                "fulfilled": 0,
-                "inTransit": 0,
-                "remainingNeed": 40,
-                "unfulfilled": 40,
-                "status": "OPEN",
-                "version": 1,
-                "updatedAt": now,
-            },
-            {
-                "shelterId": "sh-1",
-                "itemType": "JACKET_ADULT",
-                "needed": 15,
-                "fulfilled": 0,
-                "inTransit": 0,
-                "remainingNeed": 15,
-                "unfulfilled": 15,
-                "status": "OPEN",
-                "version": 1,
-                "updatedAt": now,
-            },
-            {
-                "shelterId": "sh-2",
-                "itemType": "BLANKET",
-                "needed": 60,
-                "fulfilled": 0,
-                "inTransit": 0,
-                "remainingNeed": 60,
-                "unfulfilled": 60,
-                "status": "OPEN",
-                "version": 1,
-                "updatedAt": now,
-            },
-            {
-                "shelterId": "sh-3",
-                "itemType": "JACKET_ADULT",
-                "needed": 20,
-                "fulfilled": 0,
-                "inTransit": 0,
-                "remainingNeed": 20,
-                "unfulfilled": 20,
-                "status": "OPEN",
-                "version": 1,
-                "updatedAt": now,
-            },
-        ]
-    put_items("BlanketRun_ShelterRequests", shelter_requests)
+        {
+            "shelterId": "sh-1",
+            "itemType": "BLANKET",
+            "needed": 40,
+            "fulfilled": 0,
+            "inTransit": 0,
+            "remainingNeed": 40,
+            "unfulfilled": 40,
+            "status": "OPEN",
+            "version": 1,
+            "updatedAt": now,
+        },
+        {
+            "shelterId": "sh-1",
+            "itemType": "JACKET_ADULT",
+            "needed": 15,
+            "fulfilled": 0,
+            "inTransit": 0,
+            "remainingNeed": 15,
+            "unfulfilled": 15,
+            "status": "OPEN",
+            "version": 1,
+            "updatedAt": now,
+        },
+        {
+            "shelterId": "sh-2",
+            "itemType": "BLANKET",
+            "needed": 60,
+            "fulfilled": 0,
+            "inTransit": 0,
+            "remainingNeed": 60,
+            "unfulfilled": 60,
+            "status": "OPEN",
+            "version": 1,
+            "updatedAt": now,
+        },
+        {
+            "shelterId": "sh-3",
+            "itemType": "JACKET_ADULT",
+            "needed": 20,
+            "fulfilled": 0,
+            "inTransit": 0,
+            "remainingNeed": 20,
+            "unfulfilled": 20,
+            "status": "OPEN",
+            "version": 1,
+            "updatedAt": now,
+        },
+    ]
+    put_items(dynamodb, "BlanketRun_ShelterRequests", shelter_requests)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Create and seed Blanket Run DynamoDB tables."
+    )
+    parser.add_argument(
+        "--create-tables",
+        action="store_true",
+        help="Create tables if missing (enabled automatically when DYNAMODB_ENDPOINT is set).",
+    )
+    parser.add_argument(
+        "--skip-seed",
+        action="store_true",
+        help="Create tables only; do not write sample seed items.",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    dynamodb = build_dynamodb_resource()
+    target = ENDPOINT if ENDPOINT else f"AWS ({REGION})"
+    print(f"Target DynamoDB: {target}")
+
+    if args.create_tables or ENDPOINT:
+        ensure_all_tables(dynamodb)
+
+    if not args.skip_seed:
+        seed_data(dynamodb)
 
 
 if __name__ == "__main__":
-    seed()
+    main()
