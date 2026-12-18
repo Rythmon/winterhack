@@ -1,0 +1,955 @@
+* {
+    box-sizing: border-box
+}
+
+:root {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #101010;
+    background: #f4f4f1;
+    font-synthesis: none
+}
+
+body {
+    margin: 0
+}
+
+button,
+input,
+textarea,
+select {
+    font: inherit
+}
+
+button,
+a {
+    cursor: pointer
+}
+
+.landing {
+    min-height: 100vh;
+    background: #f7f7f3
+}
+
+.landing-header {
+    height: 78px;
+    padding: 0 5vw;
+    border-bottom: 1px solid #dadad4;
+    display: flex;
+    align-items: center;
+    justify-content: space-between
+}
+
+.landing-brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 0;
+    background: none
+}
+
+.landing-brand span,
+.dashboard-brand span {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: #111;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 900
+}
+
+.landing-brand strong {
+    letter-spacing: .12em
+}
+
+.landing-actions {
+    display: flex;
+    align-items: center;
+    gap: 24px
+}
+
+.landing-actions a {
+    color: #111;
+    text-decoration: none
+}
+
+.landing-actions button {
+    border: 1px solid #111;
+    background: transparent;
+    border-radius: 2px;
+    padding: 10px 18px
+}
+
+.landing-hero {
+    min-height: 520px;
+    display: grid;
+    grid-template-columns: 58% 42%;
+    border-bottom: 1px solid #dadad4
+}
+
+.hero-copy {
+    padding: 70px 6vw
+}
+
+.kicker {
+    text-transform: uppercase;
+    letter-spacing: .16em;
+    font-size: 12px;
+    font-weight: 800
+}
+
+.hero-copy h1 {
+    margin: 20px 0;
+    font-size: clamp(58px, 7vw, 112px);
+    line-height: .88;
+    letter-spacing: -.07em
+}
+
+.hero-copy h1 em {
+    font-family: Georgia, serif;
+    font-weight: 400
+}
+
+.hero-lead {
+    max-width: 520px;
+    font-size: 19px;
+    line-height: 1.6
+}
+
+.hero-buttons {
+    display: flex;
+    gap: 10px;
+    margin-top: 30px
+}
+
+.button-dark,
+.button-light {
+    height: 48px;
+    border: 1px solid #111;
+    border-radius: 2px;
+    padding: 0 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none
+}
+
+.button-dark {
+    background: #111;
+    color: #fff
+}
+
+.button-light {
+    background: #fff;
+    color: #111
+}
+
+.hero-visual {
+    position: relative;
+    overflow: hidden;
+    background: #e9e9e4;
+    border-left: 1px solid #dadad4
+}
+
+.visual-card {
+    position: absolute;
+    width: 210px;
+    padding: 18px;
+    background: #fff;
+    border: 1px solid #111;
+    box-shadow: 10px 10px 0 #111
+}
+
+.visual-card span,
+.visual-card strong,
+.visual-card small {
+    display: block
+}
+
+.visual-card span {
+    font-size: 11px;
+    margin-bottom: 28px
+}
+
+.visual-card strong {
+    font-size: 18px
+}
+
+.visual-card small {
+    margin-top: 5px;
+    color: #777
+}
+
+.visual-card-one {
+    top: 80px;
+    left: 12%
+}
+
+.visual-card-two {
+    top: 190px;
+    right: -12px
+}
+
+.visual-card-three {
+    bottom: 35px;
+    left: 30%
+}
+
+.route-line {
+    position: absolute;
+    width: 420px;
+    height: 420px;
+    border: 1px dashed #888;
+    border-radius: 50%;
+    left: -80px;
+    top: 80px
+}
+
+.mission-strip {
+    display: grid;
+    grid-template-columns: 1.2fr repeat(3, 1fr);
+    min-height: 190px;
+    border-bottom: 1px solid #dadad4
+}
+
+.mission-strip>p,
+.mission-strip article {
+    margin: 0;
+    padding: 28px;
+    border-right: 1px solid #dadad4
+}
+
+.mission-strip>p {
+    font-family: Georgia, serif;
+    font-size: 28px
+}
+
+.mission-strip article {
+    display: flex;
+    gap: 18px
+}
+
+.mission-strip article>span {
+    width: 34px;
+    height: 34px;
+    border: 1px solid #111;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 11px
+}
+
+.mission-strip article strong {
+    font-size: 13px
+}
+
+.mission-strip article p {
+    font-size: 14px;
+    line-height: 1.5;
+    color: #666
+}
+
+.login-section {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr;
+    padding: 70px 5vw;
+    background: #111;
+    color: #fff
+}
+
+.login-section .kicker {
+    color: #aaa
+}
+
+.login-section h2 {
+    font-family: Georgia, serif;
+    font-size: 52px
+}
+
+.login-section form {
+    display: grid;
+    gap: 14px
+}
+
+.login-section label {
+    display: grid;
+    gap: 8px
+}
+
+.login-section input {
+    height: 48px;
+    border: 1px solid #777;
+    background: #171717;
+    color: #fff;
+    padding: 0 12px
+}
+
+.login-section fieldset {
+    border: 0;
+    padding: 0
+}
+
+.login-section legend {
+    margin-bottom: 8px
+}
+
+.role-options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px
+}
+
+.role-option {
+    height: 74px;
+    border: 1px solid #777;
+    background: #171717;
+    color: #fff;
+    text-align: left;
+    padding: 12px
+}
+
+.role-option strong,
+.role-option small {
+    display: block
+}
+
+.role-option small {
+    margin-top: 5px;
+    color: #aaa
+}
+
+.role-option.selected {
+    background: #fff;
+    color: #111
+}
+
+.role-option.selected small {
+    color: #666
+}
+
+.login-button {
+    width: 180px
+}
+
+.demo-button {
+    width: 220px;
+    background: #fff;
+    color: #111;
+    border: 1px solid #777
+}
+
+.dashboard-shell {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    background: #f4f4f1
+}
+
+.dashboard-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    padding: 24px 16px;
+    background: #111;
+    color: #fff;
+    display: flex;
+    flex-direction: column
+}
+
+.dashboard-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 0;
+    background: none;
+    color: #fff;
+    padding: 8px
+}
+
+.dashboard-brand span {
+    background: #fff;
+    color: #111
+}
+
+.dashboard-brand strong {
+    font-size: 12px;
+    letter-spacing: .08em
+}
+
+.dashboard-sidebar nav {
+    margin-top: 38px;
+    display: grid;
+    gap: 5px
+}
+
+.side-link {
+    border: 0;
+    border-bottom: 1px solid #292929;
+    background: none;
+    color: #aaa;
+    text-align: left;
+    padding: 12px
+}
+
+.side-link.active {
+    color: #111;
+    background: #fff
+}
+
+.logout-button {
+    margin-top: auto;
+    border: 1px solid #555;
+    background: transparent;
+    color: #fff;
+    height: 40px
+}
+
+.dashboard-main {
+    min-width: 0
+}
+
+.dashboard-header {
+    height: 86px;
+    padding: 0 36px;
+    border-bottom: 1px solid #dddcd6;
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between
+}
+
+.dashboard-header p {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .12em
+}
+
+.dashboard-header div {
+    text-align: right
+}
+
+.dashboard-header strong,
+.dashboard-header small {
+    display: block
+}
+
+.dashboard-header small {
+    color: #777
+}
+
+.dashboard-content {
+    padding: 30px 36px
+}
+
+.page-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-bottom: 24px
+}
+
+.page-heading h1 {
+    margin: 4px 0 0;
+    font-size: 38px
+}
+
+.page-heading p {
+    margin: 0;
+    color: #777
+}
+
+.metric-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px
+}
+
+.metric-card {
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 18px
+}
+
+.metric-card span {
+    font-family: Georgia, serif;
+    font-size: 38px
+}
+
+.metric-card p {
+    margin: 8px 0 0;
+    color: #777;
+    font-size: 13px
+}
+
+.dashboard-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 10px
+}
+
+.panel {
+    background: #fff;
+    border: 1px solid #d8d8d2
+}
+
+.panel-header {
+    height: 54px;
+    padding: 0 16px;
+    border-bottom: 1px solid #e5e5df;
+    display: flex;
+    align-items: center;
+    justify-content: space-between
+}
+
+.panel-header h2 {
+    font-size: 14px
+}
+
+.panel-header button {
+    border: 0;
+    background: none;
+    text-decoration: underline
+}
+
+.list-row {
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid #eee;
+    background: #fff;
+    padding: 14px 16px;
+    text-align: left;
+    display: grid;
+    grid-template-columns: 36px 1fr auto;
+    gap: 10px;
+    align-items: center
+}
+
+.list-row:last-child {
+    border-bottom: 0
+}
+
+.list-icon {
+    width: 36px;
+    height: 36px;
+    border: 1px solid #aaa;
+    display: grid;
+    place-items: center
+}
+
+.list-row strong,
+.list-row small {
+    display: block
+}
+
+.list-row small {
+    margin-top: 3px;
+    color: #777
+}
+
+.need-badge {
+    border: 1px solid #111;
+    padding: 5px 7px;
+    font-size: 12px
+}
+
+.task-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px
+}
+
+.task-card {
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 18px
+}
+
+.task-card header {
+    display: flex;
+    justify-content: space-between
+}
+
+.task-card h2 {
+    font-size: 17px
+}
+
+.task-card p {
+    color: #777
+}
+
+.task-card button {
+    height: 40px;
+    border: 1px solid #111;
+    background: #111;
+    color: #fff;
+    padding: 0 14px
+}
+
+.task-card button.claimed {
+    background: #fff;
+    color: #111
+}
+
+.form-card {
+    max-width: 620px;
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 24px
+}
+
+.form-card label {
+    display: block;
+    margin-top: 16px;
+    font-size: 13px;
+    font-weight: 800
+}
+
+.form-card input,
+.form-card select,
+.form-card textarea {
+    width: 100%;
+    height: 46px;
+    margin-top: 8px;
+    border: 1px solid #aaa;
+    background: #fff;
+    padding: 0 10px
+}
+
+.form-card textarea {
+    height: 90px;
+    padding-top: 10px
+}
+
+.form-card button {
+    margin-top: 18px
+}
+
+.split-page {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 10px
+}
+
+.selection-list {
+    display: grid;
+    gap: 6px
+}
+
+.selection-button {
+    width: 100%;
+    min-height: 66px;
+    border: 1px solid #d8d8d2;
+    background: #fff;
+    text-align: left;
+    padding: 12px
+}
+
+.selection-button.active {
+    border: 2px solid #111
+}
+
+.selection-button strong,
+.selection-button small {
+    display: block
+}
+
+.selection-button small {
+    margin-top: 4px;
+    color: #777
+}
+
+.detail-card {
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 22px
+}
+
+.stock-row {
+    height: 58px;
+    border-bottom: 1px solid #eee;
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr
+}
+
+.stock-row span {
+    align-self: center
+}
+
+.alert,
+.empty {
+    padding: 16px;
+    border: 1px solid #aaa
+}
+
+.alert {
+    background: #fff
+}
+
+.toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    background: #111;
+    color: #fff;
+    padding: 12px 16px
+}
+
+.auth-error {
+    border: 1px solid #777;
+    background: #171717;
+    color: #fff;
+    padding: 10px;
+    font-size: 13px
+}
+
+.dashboard-loading {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #f4f4f1
+}
+
+.login-button:disabled {
+    opacity: .65;
+    cursor: not-allowed
+}
+
+.coin-balance {
+    margin-left: auto;
+    margin-right: 18px;
+    border: 1px solid #111;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 800
+}
+
+.dashboard-header {
+    justify-content: flex-start
+}
+
+.dashboard-header>div:not(.coin-balance) {
+    margin-left: auto;
+    text-align: right
+}
+
+.wishmaster-balance {
+    min-width: 110px;
+    border: 1px solid #111;
+    padding: 10px 14px;
+    text-align: right
+}
+
+.wishmaster-balance span,
+.wishmaster-balance strong {
+    display: block
+}
+
+.wishmaster-balance span {
+    font-size: 10px;
+    letter-spacing: .12em
+}
+
+.wishmaster-balance strong {
+    font-family: Georgia, serif;
+    font-size: 26px
+}
+
+.task-summary {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 10px
+}
+
+.task-summary span {
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 10px 12px;
+    font-size: 12px
+}
+
+.task-summary strong {
+    font-size: 16px
+}
+
+.wishmaster-card h2 {
+    margin: 10px 0 4px
+}
+
+.wishmaster-card h3 {
+    margin: 8px 0 4px;
+    font-size: 16px
+}
+
+.wishmaster-card p {
+    margin: 4px 0
+}
+
+.run-route {
+    border-top: 1px solid #eee;
+    border-bottom: 1px solid #eee;
+    padding: 8px 0
+}
+
+.run-arrow {
+    text-align: center;
+    color: #777
+}
+
+.task-actions {
+    display: flex;
+    gap: 8px
+}
+
+.task-actions button {
+    flex: 1
+}
+
+.task-actions .release-button {
+    background: #fff;
+    color: #111
+}
+
+.wishmaster-card button:disabled {
+    background: #d8d8d2;
+    color: #777;
+    border-color: #d8d8d2
+}
+
+@media(max-width:900px) {
+    .landing-hero {
+        grid-template-columns: 1fr
+    }
+
+    .hero-visual {
+        min-height: 380px
+    }
+
+    .mission-strip {
+        grid-template-columns: 1fr
+    }
+
+    .mission-strip>p,
+    .mission-strip article {
+        border-bottom: 1px solid #dadad4
+    }
+
+    .dashboard-shell {
+        grid-template-columns: 80px 1fr
+    }
+
+    .dashboard-brand strong,
+    .side-link {
+        font-size: 0
+    }
+
+    .dashboard-brand {
+        justify-content: center
+    }
+
+    .side-link {
+        height: 46px
+    }
+
+    .metric-grid {
+        grid-template-columns: 1fr 1fr
+    }
+
+    .dashboard-grid,
+    .task-grid,
+    .split-page {
+        grid-template-columns: 1fr
+    }
+}
+
+@media(max-width:620px) {
+    .landing-header {
+        padding: 0 16px
+    }
+
+    .landing-actions a {
+        display: none
+    }
+
+    .hero-copy {
+        padding: 50px 20px
+    }
+
+    .hero-copy h1 {
+        font-size: 52px
+    }
+
+    .hero-visual {
+        min-height: 350px
+    }
+
+    .visual-card {
+        width: 180px
+    }
+
+    .mission-strip {
+        display: block
+    }
+
+    .mission-strip>p {
+        min-height: 120px
+    }
+
+    .login-section {
+        grid-template-columns: 1fr;
+        padding: 50px 20px
+    }
+
+    .role-options {
+        grid-template-columns: 1fr
+    }
+
+    .dashboard-shell {
+        display: block
+    }
+
+    .dashboard-sidebar {
+        position: fixed;
+        z-index: 20;
+        top: auto;
+        bottom: 0;
+        width: 100%;
+        height: 68px;
+        padding: 6px
+    }
+
+    .dashboard-brand,
+    .logout-button {
+        display: none
+    }
+
+    .dashboard-sidebar nav {
+        margin: 0;
+        display: grid;
+        grid-template-columns: repeat(5, 1fr)
+    }
+
+    .side-link {
+        font-size: 10px;
+        text-align: center;
+        padding: 8px
+    }
+
+    .dashboard-header {
+        height: 74px;
+        padding: 0 16px
+    }
+
+    .dashboard-content {
+        padding: 18px 16px 88px
+    }
+
+    .metric-grid {
+        grid-template-columns: 1fr 1fr
+    }
+
+    .page-heading h1 {
+        font-size: 30px
+    }
+}
