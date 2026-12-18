@@ -17,4 +17,21 @@ public record DonationRequest(
 
         @Size(max = 200, message = "note must be 200 characters or fewer")
         String note
-) {}
+
+) {
+
+        @Override
+        public ItemType itemType() {
+                return itemType;
+        }
+
+        @Override
+        public String note() {
+                return note;
+        }
+
+        @Override
+        public Integer qty() {
+                return qty;
+        }
+}

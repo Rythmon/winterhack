@@ -11,6 +11,7 @@ import software.amazon.awssdk.enhanced.dynamodb.model.GetItemEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 import software.amazon.awssdk.services.dynamodb.model.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -22,6 +23,8 @@ public class StockRepository {
     private static final DateTimeFormatter EVENT_TS =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'")
                     .withZone(ZoneOffset.UTC);
+    private static final long IDEMPOTENCY_TTL_SECONDS = Duration.ofHours(24).toSeconds();
+
     private final DynamoTxExecutor txExecutor;
     private final DynamoDbTable<Stock> table;
     private final TableNames tableNames;
@@ -37,12 +40,13 @@ public class StockRepository {
         );
     }
 
-    public List<Stock> findByCpId(String cpId){
+    public List<Stock> findByCpId(String cpId) {
         QueryConditional keyEqual = QueryConditional.keyEqualTo(
                 Key.builder().partitionValue(cpId).build()
         );
         return table.query(keyEqual).items().stream().toList();
     }
+
     public Optional<Stock> findByKey(String cpId, String itemType) {
         Key key = Key.builder()
                 .partitionValue(cpId)
@@ -54,17 +58,43 @@ public class StockRepository {
                 .consistentRead(true)
                 .build();
         return Optional.ofNullable(table.getItem(request));
-
     }
 
     public List<Stock> findAll() {
         return table.scan().items().stream().toList();
     }
 
-    public void recordDonation(String cpId, String itemType, int qty, String actorId, String note) {
-        String now = EVENT_TS.format(Instant.now());
+    public void recordDonation(
+            String cpId,
+            String itemType,
+            int qty,
+            String actorId,
+            String note,
+            String scopedKey,
+            String requestHash) {
+
+        Instant nowInstant = Instant.now();
+        String now = EVENT_TS.format(nowInstant);
+        long nowEpochSeconds = nowInstant.getEpochSecond();
+        long ttlEpochSeconds = nowEpochSeconds + IDEMPOTENCY_TTL_SECONDS;
+
         String eventId = UUID.randomUUID().toString();
         String eventKey = now + "#" + eventId;
+
+        Put putIdempotency = Put.builder()
+                .tableName(tableNames.idempotency())
+                .item(Map.of(
+                        "scopedKey", AttributeValue.fromS(scopedKey),
+                        "requestHash", AttributeValue.fromS(requestHash),
+                        "ttl", AttributeValue.fromN(String.valueOf(ttlEpochSeconds)),
+                        "createdAt", AttributeValue.fromS(now)
+                ))
+                .conditionExpression("attribute_not_exists(#ttl) OR #ttl < :now")
+                .expressionAttributeNames(Map.of("#ttl", "ttl"))
+                .expressionAttributeValues(Map.of(
+                        ":now", AttributeValue.fromN(String.valueOf(nowEpochSeconds))
+                ))
+                .build();
 
         Update updateStock = Update.builder()
                 .tableName(tableNames.stock())
@@ -88,21 +118,19 @@ public class StockRepository {
                 .build();
 
         Map<String, AttributeValue> ledgerItem = new HashMap<>();
-        if (actorId != null && !actorId.isBlank()) {
-            ledgerItem.put("actorId", AttributeValue.fromS(actorId.trim()));
-        }
         ledgerItem.put("cpId", AttributeValue.fromS(cpId));
         ledgerItem.put("eventKey", AttributeValue.fromS(eventKey));
         ledgerItem.put("eventId", AttributeValue.fromS(eventId));
         ledgerItem.put("eventType", AttributeValue.fromS("DONATED"));
         ledgerItem.put("itemType", AttributeValue.fromS(itemType));
         ledgerItem.put("qty", AttributeValue.fromN(String.valueOf(qty)));
-        ledgerItem.put("actorId", AttributeValue.fromS(actorId));
         ledgerItem.put("createdAt", AttributeValue.fromS(now));
+        if (actorId != null && !actorId.isBlank()) {
+            ledgerItem.put("actorId", AttributeValue.fromS(actorId.trim()));
+        }
         if (note != null && !note.isBlank()) {
             ledgerItem.put("note", AttributeValue.fromS(note.trim()));
         }
-
 
         Put putLedger = Put.builder()
                 .tableName(tableNames.stockLedger())
@@ -111,8 +139,9 @@ public class StockRepository {
 
         txExecutor.execute(TransactWriteItemsRequest.builder()
                 .transactItems(
-                        TransactWriteItem.builder().update(updateStock).build(),
-                        TransactWriteItem.builder().put(putLedger).build()
+                        TransactWriteItem.builder().put(putIdempotency).build(), // index 0
+                        TransactWriteItem.builder().update(updateStock).build(), // index 1
+                        TransactWriteItem.builder().put(putLedger).build()       // index 2
                 )
                 .build());
     }
