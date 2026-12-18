@@ -40,8 +40,8 @@ function App() {
 
     const pages = {
         dashboard: <DashboardPage member={visibleMember} onNavigate={setActivePage} />,
-        donate: <DonatePage />,
-        volunteer: <VolunteerPage />,
+        donate: <DonatePage member={visibleMember} />,
+        volunteer: <VolunteerPage member={visibleMember} />,
         points: <CollectionPointsPage />,
         shelters: <ShelterNeedsPage />,
         listings: <ListingsPage member={visibleMember} />,

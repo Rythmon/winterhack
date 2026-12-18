@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 
-function DonatePage() {
+function DonatePage({ member }) {
     const [points, setPoints] = useState([])
     const [selected, setSelected] = useState('')
     const [message, setMessage] = useState('')
@@ -18,6 +18,11 @@ function DonatePage() {
         try {
             await api.addDonation(selected, { itemType: form.get('itemType'), qty: Number(form.get('qty')), note: form.get('note') || '' })
             setMessage('Your clothes have been listed for collection.')
+            addActivity({
+                person: member?.name || 'Active member',
+                icon: 'D',
+                message: `Listed ${form.get('qty')} ${String(form.get('itemType')).replaceAll('_', ' ').toLowerCase()} items for collection`,
+            })
             event.currentTarget.reset()
         } catch (err) { setError(err.message) }
     }
