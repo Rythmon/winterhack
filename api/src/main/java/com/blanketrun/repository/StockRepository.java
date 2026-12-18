@@ -9,14 +9,19 @@ import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.enhanced.dynamodb.model.GetItemEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
-import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.*;
 
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 @Repository
 public class StockRepository {
+
+    private static final DateTimeFormatter EVENT_TS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'")
+                    .withZone(ZoneOffset.UTC);
     private final DynamoTxExecutor txExecutor;
     private final DynamoDbTable<Stock> table;
     private final TableNames tableNames;
@@ -57,7 +62,7 @@ public class StockRepository {
     }
 
     public void recordDonation(String cpId, String itemType, int qty, String actorId, String note) {
-        String now = Instant.now().toString();
+        String now = EVENT_TS.format(Instant.now());
         String eventId = UUID.randomUUID().toString();
         String eventKey = now + "#" + eventId;
 
@@ -83,6 +88,9 @@ public class StockRepository {
                 .build();
 
         Map<String, AttributeValue> ledgerItem = new HashMap<>();
+        if (actorId != null && !actorId.isBlank()) {
+            ledgerItem.put("actorId", AttributeValue.fromS(actorId.trim()));
+        }
         ledgerItem.put("cpId", AttributeValue.fromS(cpId));
         ledgerItem.put("eventKey", AttributeValue.fromS(eventKey));
         ledgerItem.put("eventId", AttributeValue.fromS(eventId));
@@ -94,6 +102,7 @@ public class StockRepository {
         if (note != null && !note.isBlank()) {
             ledgerItem.put("note", AttributeValue.fromS(note.trim()));
         }
+
 
         Put putLedger = Put.builder()
                 .tableName(tableNames.stockLedger())
