@@ -16,8 +16,8 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.Map;
 
-import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -30,6 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {CollectionPointController.class, ShelterController.class})
 @Import(GlobalExceptionHandler.class)
 class ApiValidationAndErrorShapeTest {
+
+    private static final String VALID_IDEMPOTENCY_KEY = "550e8400-e29b-41d4-a716-446655440000";
 
     @Autowired
     private MockMvc mockMvc;
@@ -48,6 +50,7 @@ class ApiValidationAndErrorShapeTest {
         mockMvc.perform(post("/collection-points/cp-1/donations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .content("""
                                 {"itemType":"BLANKET","qty":10001}
                                 """))
@@ -64,6 +67,7 @@ class ApiValidationAndErrorShapeTest {
         mockMvc.perform(post("/collection-points/cp-1/donations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .content("""
                                 {"qty":0}
                                 """))
@@ -82,6 +86,7 @@ class ApiValidationAndErrorShapeTest {
         mockMvc.perform(post("/collection-points/cp-1/donations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .content("""
                                 {"itemType":"BLANKET","qty":5,"note":"%s"}
                                 """.formatted(longNote)))
@@ -90,6 +95,67 @@ class ApiValidationAndErrorShapeTest {
                 .andExpect(jsonPath("$.details.note").isNotEmpty());
 
         verifyNoInteractions(stockService);
+    }
+
+    @Test
+    void postDonation_missingIdempotencyKey_returns400() throws Exception {
+        mockMvc.perform(post("/collection-points/cp-1/donations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Id", "coord-1")
+                        .content("""
+                                {"itemType":"BLANKET","qty":5}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").isNotEmpty())
+                .andExpect(jsonPath("$.message").isNotEmpty());
+
+        verifyNoInteractions(stockService);
+    }
+
+    @Test
+    void postDonation_invalidIdempotencyKey_returns400() throws Exception {
+        mockMvc.perform(post("/collection-points/cp-1/donations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", "not-a-uuid")
+                        .content("""
+                                {"itemType":"BLANKET","qty":5}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").isNotEmpty())
+                .andExpect(jsonPath("$.message").value(containsString("Idempotency-Key")));
+
+        verifyNoInteractions(stockService);
+    }
+
+    @Test
+    void postDonation_newDonation_returns201AndNormalizesIdempotencyKey() throws Exception {
+        when(stockService.addDonation(eq("cp-1"), any(), eq("coord-1"), eq(VALID_IDEMPOTENCY_KEY)))
+                .thenReturn(new StockService.DonationResult(null, false));
+
+        mockMvc.perform(post("/collection-points/cp-1/donations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY.toUpperCase())
+                        .content("""
+                                {"itemType":"BLANKET","qty":5}
+                                """))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void postDonation_replayedDonation_returns200() throws Exception {
+        when(stockService.addDonation(eq("cp-1"), any(), eq("coord-1"), eq(VALID_IDEMPOTENCY_KEY)))
+                .thenReturn(new StockService.DonationResult(null, true));
+
+        mockMvc.perform(post("/collection-points/cp-1/donations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .content("""
+                                {"itemType":"BLANKET","qty":5}
+                                """))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -125,6 +191,7 @@ class ApiValidationAndErrorShapeTest {
         mockMvc.perform(post("/collection-points/cp-1/donations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .content("""
                                 {"itemType":"SOCKS","qty":5}
                                 """))
@@ -138,12 +205,13 @@ class ApiValidationAndErrorShapeTest {
 
     @Test
     void postDonation_notFoundException_returns404ApiErrorShape() throws Exception {
-        when(stockService.addDonation(eq("cp-missing"), any(), any()))
+        when(stockService.addDonation(eq("cp-missing"), any(), eq("coord-1"), eq(VALID_IDEMPOTENCY_KEY)))
                 .thenThrow(new NotFoundException("Collection point not found: cp-missing", Map.of("cpId", "cp-missing")));
 
         mockMvc.perform(post("/collection-points/cp-missing/donations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .content("""
                                 {"itemType":"BLANKET","qty":5}
                                 """))
@@ -155,7 +223,7 @@ class ApiValidationAndErrorShapeTest {
 
     @Test
     void postDonation_inactiveHubConflict_returns409ApiErrorShape() throws Exception {
-        when(stockService.addDonation(eq("cp-3"), any(), any()))
+        when(stockService.addDonation(eq("cp-3"), any(), eq("coord-1"), eq(VALID_IDEMPOTENCY_KEY)))
                 .thenThrow(new ConflictException(
                         "COLLECTION_POINT_INACTIVE",
                         "Cannot record donation: collection point is inactive",
@@ -165,6 +233,7 @@ class ApiValidationAndErrorShapeTest {
         mockMvc.perform(post("/collection-points/cp-3/donations")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", "coord-1")
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .content("""
                                 {"itemType":"BLANKET","qty":5}
                                 """))
