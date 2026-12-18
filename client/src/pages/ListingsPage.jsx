@@ -3,8 +3,9 @@ import { MapContainer, Marker, Popup, TileLayer, useMapEvents } from 'react-leaf
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import '../leaflet.css'
+import { addActivity } from '../utils/activity'
 
-const DEFAULT_LOCATION = [-33.8688, 151.2093]
+const DEFAULT_LOCATION = [28.6139, 77.2090]
 
 const LOCATION_ICON = L.divIcon({
     className: 'listing-location-marker',
@@ -93,6 +94,12 @@ function ListingsPage({ member }) {
         setMessage(`${activeType === 'clothes' ? 'Blanket listing' : 'Shelter listing'} published.`)
         setImagePreview('')
         event.currentTarget.reset()
+
+        addActivity({
+            person: member?.name || 'Active member',
+            icon: activeType === 'clothes' ? 'C' : 'S',
+            message: `Published ${activeType === 'clothes' ? 'a clothes listing' : 'a shelter request'}: ${listing.title} (${listing.quantity} items)`,
+        })
     }
 
     return (

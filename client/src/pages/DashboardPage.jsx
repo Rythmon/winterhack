@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { formatActivityTime, getTodayActivities } from '../utils/activity'
 
 function DashboardPage({ member, onNavigate }) {
     const [dashboard, setDashboard] = useState(null)
@@ -7,6 +8,7 @@ function DashboardPage({ member, onNavigate }) {
     const [points, setPoints] = useState([])
     const [error, setError] = useState('')
     const [coins, setCoins] = useState(() => Number(localStorage.getItem('blanket-run-coins') || 0))
+    const [todayActivities, setTodayActivities] = useState(() => getTodayActivities())
 
     useEffect(() => {
         Promise.all([api.getDashboard(), api.getShelters(), api.getCollectionPoints()])
@@ -15,9 +17,16 @@ function DashboardPage({ member, onNavigate }) {
     }, [])
 
     useEffect(() => {
-        const refreshCoins = () => setCoins(Number(localStorage.getItem('blanket-run-coins') || 0))
-        window.addEventListener('blanket-run-coins-updated', refreshCoins)
-        return () => window.removeEventListener('blanket-run-coins-updated', refreshCoins)
+        const refresh = () => {
+            setCoins(Number(localStorage.getItem('blanket-run-coins') || 0))
+            setTodayActivities(getTodayActivities())
+        }
+        window.addEventListener('blanket-run-coins-updated', refresh)
+        window.addEventListener('blanket-run-activity-updated', refresh)
+        return () => {
+            window.removeEventListener('blanket-run-coins-updated', refresh)
+            window.removeEventListener('blanket-run-activity-updated', refresh)
+        }
     }, [])
 
     return (
@@ -36,6 +45,27 @@ function DashboardPage({ member, onNavigate }) {
             <div className="dashboard-grid">
                 <article className="panel"><header className="panel-header"><h2>Shelter needs</h2><button onClick={() => onNavigate('shelters')}>View all</button></header>{shelters.slice(0, 5).map((shelter) => <button className="list-row" key={shelter.shelterId} onClick={() => onNavigate('shelters')}><span className="list-icon">S</span><span><strong>{shelter.name}</strong><small>{shelter.address}</small></span><span className="need-badge">Urgency {shelter.urgency}</span></button>)}</article>
                 <article className="panel"><header className="panel-header"><h2>Collection points</h2><button onClick={() => onNavigate('points')}>View all</button></header>{points.slice(0, 5).map((point) => <button className="list-row" key={point.cpId} onClick={() => onNavigate('points')}><span className="list-icon">CP</span><span><strong>{point.name}</strong><small>{point.address}</small></span><span>→</span></button>)}</article>
+                <article className="panel today-update-panel">
+                    <header className="panel-header">
+                        <h2>Today's updates</h2>
+                        <span>{todayActivities.length} update{todayActivities.length === 1 ? '' : 's'}</span>
+                    </header>
+                    <div className="activity-feed">
+                        {todayActivities.map((activity) => (
+                            <div className="activity-row" key={activity.id}>
+                                <span className="activity-icon">{activity.icon || '•'}</span>
+                                <div>
+                                    <strong>{activity.person}</strong>
+                                    <p>{activity.message}</p>
+                                </div>
+                                <time>{formatActivityTime(activity.createdAt)}</time>
+                            </div>
+                        ))}
+                        {!todayActivities.length && (
+                            <div className="empty">No member activity recorded today.</div>
+                        )}
+                    </div>
+                </article>
             </div>
         </section>
     )

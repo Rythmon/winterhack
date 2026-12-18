@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { addActivity } from '../utils/activity'
 
 const getStoredList = (key) => {
     try {
@@ -9,7 +10,7 @@ const getStoredList = (key) => {
     }
 }
 
-function VolunteerPage() {
+function VolunteerPage({ member }) {
     const [tasks, setTasks] = useState([])
     const [claimed, setClaimed] = useState(() => getStoredList('blanket-run-tasks'))
     const [completed, setCompleted] = useState(() => getStoredList('blanket-run-completed-tasks'))
@@ -56,6 +57,11 @@ function VolunteerPage() {
         const next = [...claimed, task.id]
         setClaimed(next)
         localStorage.setItem('blanket-run-tasks', JSON.stringify(next))
+        addActivity({
+            person: member?.name || 'Active member',
+            icon: 'W',
+            message: `Claimed a Wishmaster run: ${task.quantity} ${task.item.replaceAll('_', ' ').toLowerCase()} items`,
+        })
     }
 
     const releaseTask = (task) => {
@@ -76,6 +82,12 @@ function VolunteerPage() {
         localStorage.setItem('blanket-run-completed-tasks', JSON.stringify(nextCompleted))
         localStorage.setItem('blanket-run-coins', String(nextCoins))
         window.dispatchEvent(new Event('blanket-run-coins-updated'))
+
+        addActivity({
+            person: member?.name || 'Active member',
+            icon: '✓',
+            message: `Delivered ${task.quantity} ${task.item.replaceAll('_', ' ').toLowerCase()} items to ${task.destination} and earned ${task.reward} coins`,
+        })
     }
 
     return (

@@ -26,3 +26,7 @@ venv/
 .project
 .settings/
 .DS_Store
+api-audit-and-schema.md
+deployment-arm64.md
+springboot-backend-guide.md
+springboot-handoff.md
