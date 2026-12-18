@@ -32,7 +32,7 @@ Resources:
   BlanketRunApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: api/
+      CodeUri: server/
       Handler: com.blanketrun.StreamLambdaHandler::handleRequest
       AutoPublishAlias: live
       SnapStart:
