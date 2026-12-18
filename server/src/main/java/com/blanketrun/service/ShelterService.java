@@ -14,8 +14,11 @@ import com.blanketrun.repository.ShelterRequestRepository;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -89,19 +92,22 @@ public class ShelterService {
                 );
             }
         } else {
-            if (dto.expectedVersion() == null || !dto.expectedVersion().equals(existing.getVersion())) {
+            Long currentVersion = existing.getVersion();
+            if (dto.expectedVersion() == null || !Objects.equals(dto.expectedVersion(), currentVersion)) {
+                Map<String, Object> details = new LinkedHashMap<>();
+                details.put("shelterId", shelterId);
+                details.put("itemType", itemType.name());
+                details.put("currentVersion", currentVersion);
                 throw new ConflictException(
                         "VERSION_CONFLICT",
                         "Shelter request version mismatch; refresh and retry",
-                        Map.of(
-                                "shelterId", shelterId,
-                                "itemType", itemType.name(),
-                                "currentVersion", existing.getVersion()
-                        )
+                        details
                 );
             }
 
-            int fulfilled = existing.getFulfilled() == null ? 0 : existing.getFulfilled();
+            validateExistingCounters(existing, shelterId, itemType);
+
+            int fulfilled = existing.getFulfilled();
             if (newNeeded < fulfilled) {
                 throw new ConflictException(
                         "NEED_BELOW_FULFILLED",
@@ -110,7 +116,7 @@ public class ShelterService {
                 );
             }
 
-            int currentNeeded = existing.getNeeded() == null ? 0 : existing.getNeeded();
+            int currentNeeded = existing.getNeeded();
             int delta = newNeeded - currentNeeded;
             RequestStatus newStatus = (newNeeded == fulfilled) ? RequestStatus.FULFILLED : RequestStatus.OPEN;
 
@@ -136,4 +142,22 @@ public class ShelterService {
         return ShelterRequestResponse.from(updated);
     }
 
+    private void validateExistingCounters(ShelterRequest existing, String shelterId, ItemType itemType) {
+        List<String> missing = new ArrayList<>();
+        if (existing.getNeeded() == null) {
+            missing.add("needed");
+        }
+        if (existing.getFulfilled() == null) {
+            missing.add("fulfilled");
+        }
+         if (existing.getInTransit() == null) missing.add("inTransit");
+         if (existing.getRemainingNeed() == null) missing.add("remainingNeed");
+         if (existing.getUnfulfilled() == null) missing.add("unfulfilled");
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException(
+                    "Shelter request (" + shelterId + ", " + itemType.name()
+                            + ") is missing required counter attribute(s): " + String.join(", ", missing)
+            );
+        }
+    }
 }
