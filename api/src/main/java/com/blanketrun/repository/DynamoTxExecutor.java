@@ -2,12 +2,14 @@ package com.blanketrun.repository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
 import java.util.concurrent.ThreadLocalRandom;
 
+@Component
 public class DynamoTxExecutor {
     private static final Logger log = LoggerFactory.getLogger(DynamoTxExecutor.class);
     private static final int MAX_ATTEMPTS = 3;
