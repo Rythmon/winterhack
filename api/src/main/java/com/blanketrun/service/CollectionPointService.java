@@ -25,29 +25,34 @@ public class CollectionPointService {
     public List<CollectionPointResponse> getAll() {
         List<CollectionPoint> points = collectionPointRepository.findAll();
 
-        Map<String, Map<String, Integer>> stockByCp = stockRepository.findAll().stream()
-                .collect(Collectors.groupingBy(
-                        Stock::getCpId,
-                        Collectors.toMap(
-                                Stock::getItemType,
-                                s -> s.getAvailable() == null ? 0 : s.getAvailable(),
-                                Integer::sum
-                        )
-                ));
+        Map<String, List<Stock>> stockByCp = stockRepository.findAll().stream()
+                .collect(Collectors.groupingBy(Stock::getCpId));
 
         return points.stream()
                 .map(cp -> CollectionPointResponse.from(
                         cp,
-                        stockByCp.getOrDefault(cp.getCpId(), Map.of())
+                        toStockSummary(stockByCp.getOrDefault(cp.getCpId(), List.of()))
                 ))
                 .toList();
     }
+
     public CollectionPointResponse getById(String cpId) {
         CollectionPoint cp = collectionPointRepository.findById(cpId)
                 .orElseThrow(() -> new NotFoundException(
                         "Collection point not found: " + cpId,
                         Map.of("cpId", cpId)
                 ));
-        return CollectionPointResponse.from(cp, Map.of());
+
+        List<Stock> stock = stockRepository.findByCpId(cpId);
+        return CollectionPointResponse.from(cp, toStockSummary(stock));
+    }
+
+    private Map<String, Integer> toStockSummary(List<Stock> stocks) {
+        return stocks.stream()
+                .collect(Collectors.toMap(
+                        Stock::getItemType,
+                        s -> s.getAvailable() == null ? 0 : s.getAvailable(),
+                        Integer::sum
+                ));
     }
 }
