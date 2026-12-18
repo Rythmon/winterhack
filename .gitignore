@@ -1,8 +1,9 @@
 # Build & Java/Maven
-target/
+**/target/
 *.jar
 *.class
 .mvn/timing.properties
+**/src/main/resources/application-local.properties
 
 # AWS SAM & Secrets
 .aws-sam/

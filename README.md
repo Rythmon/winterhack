@@ -1,4 +1,4 @@
-# Blanket Run — Backend
+# winterhack — Blanket Run Backend
 
 Spring Boot 3 (Java 21) + AWS Lambda (SnapStart) + DynamoDB.
 
@@ -8,7 +8,9 @@ Spring Boot 3 (Java 21) + AWS Lambda (SnapStart) + DynamoDB.
 - `scripts/` — Demo seed and reset scripts
 - `docs/` — OpenAPI export & Postman collection
 - `template.yaml` — AWS SAM infrastructure
+- `anuj/` — Teammate backend & DynamoDB Streams work (from `origin/main`)
 
 ## Local Run
 ```bash
-cd api && mvn -Plocal spring-boot:run
+cd api && AWS_DYNAMODB_ENDPOINT=http://localhost:8000 mvn -Plocal spring-boot:run
+```
