@@ -7,8 +7,8 @@ import LocationBar from './LocationBar.jsx';
 import { Banner, Empty, Icon, PageHead, Pill, SkeletonRows, Urgency, fmt, itemLabel } from './ui.jsx';
 
 const DEFAULT_CENTER = [25.4358, 81.8463];
-const TILES = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
-const ATTRIB = '&copy; OpenStreetMap contributors &copy; CARTO';
+const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIB = '&copy; OpenStreetMap contributors';
 const RADII = [5, 10, 25, 50];
 
 const pos = (p) => {
@@ -27,7 +27,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const idOf = (p) => p?.id ?? p?.name;
 const matchKey = (m) => m.id ?? `${idOf(m.collectionPoint)}|${idOf(m.shelter)}|${m.itemType}`;
 
-function RouteMap({ matches, selected, origin }) {
+function RouteMap({ matches, selected, origin, hubs: hubList }) {
   const box = useRef(null);
   const map = useRef(null);
   const layer = useRef(null);
@@ -50,6 +50,9 @@ function RouteMap({ matches, selected, origin }) {
     g.clearLayers();
 
     const hubs = new Map();
+    (hubList ?? []).forEach((hub) => {
+      if (pos(hub)) hubs.set(idOf(hub), hub);
+    });
     const shelters = new Map();
     matches.forEach((x) => {
       if (pos(x.collectionPoint)) hubs.set(idOf(x.collectionPoint), x.collectionPoint);
@@ -84,7 +87,7 @@ function RouteMap({ matches, selected, origin }) {
       if (origin) pts.push([origin.lat, origin.lng]);
       if (pts.length) m.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 13 });
     }
-  }, [matches, selected, origin]);
+  }, [matches, selected, origin, hubList]);
 
   return (
     <section className="panel map-panel" aria-label="Route map">
@@ -93,6 +96,15 @@ function RouteMap({ matches, selected, origin }) {
         <span><i className="pin pin--you" style={{ display: 'inline-block' }} /> You</span>
         <span><i className="pin pin--hub" style={{ display: 'inline-block' }} /> Pickup hub</span>
         <span><i className="pin pin--shelter" style={{ display: 'inline-block' }} /> Shelter</span>
+      </div>
+      <div className="hub-list">
+        <div className="hub-list-head"><strong>Collection hubs</strong><span>{(hubList ?? []).length}</span></div>
+        {(hubList ?? []).map((hub) => (
+          <div className="hub-row" key={hub.id || hub.name}>
+            <i className="pin pin--hub" />
+            <div><strong>{hub.name}</strong><small>{hub.address}</small></div>
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -106,6 +118,7 @@ export default function VolunteerPage() {
   const [requested, setRequested] = useState(() => new Set());
   const [requesting, setRequesting] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [hubs, setHubs] = useState([]);
 
   const lat = geo.coords?.lat;
   const lng = geo.coords?.lng;
@@ -125,6 +138,14 @@ export default function VolunteerPage() {
       live = false;
     };
   }, [lat, lng, radius]);
+
+  useEffect(() => {
+    let live = true;
+    api.getCollectionPoints()
+      .then((points) => live && setHubs(points))
+      .catch(() => live && setHubs([]));
+    return () => { live = false; };
+  }, []);
 
   // Distance from the volunteer to the pickup hub; filter by radius; urgent first, then closest.
   const ranked = useMemo(() => {
@@ -283,7 +304,7 @@ export default function VolunteerPage() {
           )}
         </div>
 
-        <RouteMap matches={ranked} selected={selected} origin={geo.coords} />
+        <RouteMap matches={ranked} selected={selected} origin={geo.coords} hubs={hubs} />
       </div>
     </>
   );
