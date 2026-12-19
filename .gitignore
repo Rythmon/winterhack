@@ -7,6 +7,8 @@
 
 # AWS SAM & Secrets
 .aws-sam/
+.lambda-backups/
+dynamodb-local-metadata.json
 .env
 *.env
 *credentials*

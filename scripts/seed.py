@@ -6,7 +6,7 @@ from decimal import Decimal
 import boto3
 from botocore.exceptions import ClientError
 
-REGION = os.getenv("AWS_REGION", "ap-south-1")
+REGION = os.getenv("AWS_REGION", "ap-southeast-2")
 ENDPOINT = os.getenv("DYNAMODB_ENDPOINT")
 
 
@@ -95,24 +95,43 @@ def ensure_all_tables(dynamodb) -> None:
         "BlanketRun_ShelterRequests",
         "shelterId",
         "itemType",
-        gsis=[{"name": "status-index", "pk": "status", "sk": "shelterId"}],
+        gsis=[{"name": "status-index", "pk": "status", "sk": "shelterItemKey"}],
     )
     ensure_table(
         dynamodb,
         "BlanketRun_Claims",
         "claimId",
         gsis=[
-            {"name": "volunteerId-index", "pk": "volunteerId", "sk": "createdAt"},
+            {"name": "volunteerId-index", "pk": "volunteerId", "sk": "createdAtClaimId"},
             {
-                "name": "status-expires-index",
-                "pk": "status",
+                "name": "active-expiry-index",
+                "pk": "activeExpiryPk",
                 "sk": "expiresAt",
                 "sk_type": "N",
             },
-            {"name": "shelter-item-index", "pk": "shelterItemKey", "sk": "status"},
+            {"name": "for_inventory_manager", "pk": "cpid", "sk": "shelterid"},
+            {"name": "shelter-item-index", "pk": "shelterItemKey", "sk": "statusCreatedAtClaimId"},
         ],
     )
     ensure_table(dynamodb, "BlanketRun_Idempotency", "scopedKey")
+    ensure_table(
+        dynamodb,
+        "BlanketRun_Donations",
+        "donationId",
+        gsis=[
+            {"name": "cpId-index", "pk": "cpId", "sk": "createdAt"},
+            {"name": "donorId-index", "pk": "donorId", "sk": "createdAt"},
+        ],
+    )
+    ensure_table(
+        dynamodb,
+        "BlanketRun_DonationRequests",
+        "requestId",
+        gsis=[
+            {"name": "volunteerId-index", "pk": "volunteerId", "sk": "createdAt"},
+            {"name": "status-index", "pk": "status", "sk": "createdAt"},
+        ],
+    )
     ensure_table(
         dynamodb,
         "BlanketRun_Donations",
@@ -313,6 +332,8 @@ def seed_data(dynamodb) -> None:
             "updatedAt": now,
         },
     ]
+    for r in shelter_requests:
+        r["shelterItemKey"] = f"{r['shelterId']}#{r['itemType']}"
     put_items(dynamodb, "BlanketRun_ShelterRequests", shelter_requests)
 
 
