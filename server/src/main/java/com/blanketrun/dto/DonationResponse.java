@@ -13,7 +13,9 @@ public record DonationResponse(
         String note,
         String createdAt,
         String confirmedAt,
-        String confirmedBy
+        String confirmedBy,
+        Double latitude,
+        Double longitude
 ) {
     public static DonationResponse from(Donation d) {
         return new DonationResponse(
@@ -27,7 +29,9 @@ public record DonationResponse(
                 d.getNote(),
                 d.getCreatedAt(),
                 d.getConfirmedAt(),
-                d.getConfirmedBy()
+                d.getConfirmedBy(),
+                d.getLatitude(),
+                d.getLongitude()
         );
     }
 }
