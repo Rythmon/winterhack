@@ -60,6 +60,22 @@ const mapShelter = (s) => ({
   requests: s.requests || [],
 });
 
+const mapDonation = (d, points = []) => {
+  const point = points.find((p) => String(p.id) === String(d.cpId));
+  return {
+    id: d.donationId,
+    itemType: d.itemType,
+    quantity: Number(d.qty || 0),
+    pickupNote: d.note || '',
+    status: d.status,
+    createdAt: d.createdAt,
+    latitude: d.latitude ?? null,
+    longitude: d.longitude ?? null,
+    collectionPoint: point || { id: d.cpId, name: d.cpId || 'Collection point' },
+    donor: { name: d.donorId || 'Donor' },
+  };
+};
+
 function haversineKm(a, b) {
   if (a?.latitude == null || a?.longitude == null || b?.latitude == null || b?.longitude == null) return 0;
   const r = 6371;
@@ -211,50 +227,45 @@ export const api = {
   },
 
   // Donor
-  createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, latitude, longitude, photo }) => {
-    let res = { status: 'RECEIVED' };
+  createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, requestId, latitude, longitude, photo }) => {
     if (!isDemo()) {
       const donorId = await actorId();
-      res = await request(`/collection-points/${encodeURIComponent(collectionPointId)}/donations`, {
+      const donation = await request(`/collection-points/${encodeURIComponent(collectionPointId)}/donations`, {
         method: 'POST',
         headers: {
           'X-Actor-Id': donorId,
           'Idempotency-Key': uuid(),
         },
-        body: JSON.stringify({ itemType, qty: Number(quantity), note: pickupNote || '' }),
+        body: JSON.stringify({ itemType, qty: Number(quantity), note: pickupNote || '', requestId: requestId || null, latitude, longitude }),
       });
+      return donation;
     }
-    const points = await api.getCollectionPoints().catch(() => []);
-    const cp = points.find((p) => String(p.id) === String(collectionPointId)) || { id: collectionPointId, name: collectionPointId };
     const entry = {
       id: `don-${Date.now()}`,
       itemType,
-      quantity: qty,
+      quantity: Number(quantity),
       pickupNote: pickupNote || '',
+      requestId: requestId || null,
       latitude: latitude ?? null,
       longitude: longitude ?? null,
       photo: photo || '',
-      status: 'RECEIVED',
+      status: 'SUBMITTED',
       createdAt: new Date().toISOString(),
-      collectionPoint: cp,
+      collectionPoint: DEMO_HUBS.find((p) => String(p.id) === String(collectionPointId)) || { id: collectionPointId, name: collectionPointId },
       donor: { name: 'Current Donor' },
     };
-    writeStore('br-my-donations', [entry, ...seedOnce('br-my-donations', [])]);
-    if (requestId) {
-      const updated = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => {
-        if (r.id !== requestId) return r;
-        const donated = Number(r.donated || 0) + qty;
-        return {
-          ...r,
-          donated,
-          status: donated >= Number(r.quantity) ? 'FULFILLED' : r.status,
-        };
-      });
-      writeStore('br-donation-requests', updated);
-    }
-    return res;
+    writeStore('br-my-donations', [entry, ...readStore('br-my-donations')]);
+    return entry;
   },
-  getMyDonations: async () => seedOnce('br-my-donations', []),
+  getMyDonations: async () => {
+    if (isDemo()) return readStore('br-my-donations');
+    const donorId = await actorId();
+    const [donations, points] = await Promise.all([
+      request('/donations/mine', { headers: { 'X-Actor-Id': donorId } }),
+      api.getCollectionPoints(),
+    ]);
+    return donations.map((d) => mapDonation(d, points));
+  },
 
   // Volunteer-raised donation requests
   createDonationRequest: async ({ locality, itemType, quantity, note, latitude, longitude }) => {
@@ -262,6 +273,15 @@ export const api = {
     if (!locality || !String(locality).trim()) throw new Error('Locality is required.');
     if (!Number.isInteger(qty) || qty < 1 || qty > 10000) throw new Error('Quantity must be between 1 and 10,000.');
     if (note && String(note).length > 200) throw new Error('Note must be 200 characters or fewer.');
+    if (!isDemo()) {
+      const volunteerId = await actorId();
+      const entry = await request('/donation-requests', {
+        method: 'POST',
+        headers: { 'X-Actor-Id': volunteerId },
+        body: JSON.stringify({ locality: String(locality).trim(), itemType, quantity: qty, note: note || '', latitude, longitude }),
+      });
+      return { ...entry, volunteer: { name: entry.volunteerId || 'Volunteer' } };
+    }
     const entry = {
       id: `vdr-${Date.now()}`,
       itemType,
@@ -278,9 +298,16 @@ export const api = {
     writeStore('br-donation-requests', [entry, ...seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS)]);
     return entry;
   },
-  getMyDonationRequests: async () => seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS),
+  getMyDonationRequests: async () => {
+    if (isDemo()) return seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS);
+    const volunteerId = await actorId();
+    const requests = await request('/donation-requests/mine', { headers: { 'X-Actor-Id': volunteerId } });
+    return requests.map((r) => ({ ...r, volunteer: { name: r.volunteerId || 'Volunteer' } }));
+  },
   getNearbyDonationRequests: async ({ lat, lng, radiusKm } = {}) => {
-    const approved = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'APPROVED');
+    const approved = isDemo()
+      ? seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'APPROVED')
+      : await request('/donation-requests?status=APPROVED');
     return approved
       .map((r) => {
         const distanceKm =
@@ -292,9 +319,17 @@ export const api = {
       .filter((r) => radiusKm == null || r.distanceKm == null || r.distanceKm <= radiusKm)
       .sort((a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9));
   },
-  getDonationRequestsInbox: async () => seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'PENDING'),
+  getDonationRequestsInbox: async () => {
+    const requests = isDemo()
+      ? seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'PENDING')
+      : await request('/donation-requests?status=PENDING');
+    return requests.map((r) => ({ ...r, volunteer: r.volunteer || { name: r.volunteerId || 'Volunteer' } }));
+  },
   decideDonationRequest: async (id, decision) => {
     const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
+    if (!isDemo()) {
+      return request(`/donation-requests/${encodeURIComponent(id)}/${decision === 'APPROVE' ? 'approve' : 'decline'}`, { method: 'POST' });
+    }
     writeStore(
       'br-donation-requests',
       seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => (r.id === id ? { ...r, status: nextStatus } : r)),
@@ -348,7 +383,7 @@ export const api = {
       });
     });
 
-    const communityNeeds = readStore('br-community-needs', []);
+    const communityNeeds = isDemo() ? readStore('br-community-needs', []) : await request('/community-requests');
     communityNeeds.filter((need) => !need.fulfilled).forEach((need) => {
       let hub = cps[0];
       if (need.latitude != null && need.longitude != null && cps.length) {
@@ -363,7 +398,7 @@ export const api = {
         urgency: Number(need.urgency || 3),
         matchableQty: Number(need.quantity || 0),
         collectionPoint: hub,
-        shelter: { id: need.id, name: need.title || 'Community need', address: need.address || `${need.latitude}, ${need.longitude}`, latitude: need.latitude, longitude: need.longitude },
+        shelter: { id: need.id, name: need.title || 'Community request', address: need.address || `${need.latitude}, ${need.longitude}`, latitude: need.latitude, longitude: need.longitude },
       });
     });
 
@@ -373,6 +408,17 @@ export const api = {
   },
   requestRun: async (match) => {
     if (match.kind === 'DONOR_PICKUP' || match.kind === 'HUB_TO_NEED') {
+      if (!isDemo()) {
+        const volunteerId = await actorId();
+        return request('/community-runs', {
+          method: 'POST',
+          headers: { 'X-Actor-Id': volunteerId },
+          body: JSON.stringify({
+            itemType: match.itemType, quantity: Number(match.matchableQty), urgency: match.urgency,
+            distanceKm: match.distanceKm, collectionPoint: match.collectionPoint, shelter: match.shelter,
+          }),
+        });
+      }
       const run = {
         id: `run-${Date.now()}`,
         kind: match.kind,
@@ -444,8 +490,11 @@ export const api = {
   getMyRuns: async () => {
     if (isDemo()) return readStore('br-my-runs');
     const volunteerId = await actorId();
-    const claims = await request('/claims/mine', { headers: { 'X-Actor-Id': volunteerId } });
-    return claims.map((claim) => {
+    const [claims, communityRuns] = await Promise.all([
+      request('/claims/mine', { headers: { 'X-Actor-Id': volunteerId } }),
+      request('/community-runs/mine', { headers: { 'X-Actor-Id': volunteerId } }),
+    ]);
+    const claimRuns = claims.map((claim) => {
       const collectionPoints = readStore('br-last-hubs', []);
       const shelters = readStore('br-last-shelters', []);
       return {
@@ -461,9 +510,20 @@ export const api = {
         shelter: shelters.find((s) => s.id === claim.shelterId) || { id: claim.shelterId, name: claim.shelterId, address: 'Shelter' },
       };
     });
+    return [...claimRuns, ...communityRuns.map((run) => ({
+      id: run.id, itemType: run.itemType, quantity: run.quantity, urgency: run.urgency,
+      status: run.status, distanceKm: run.distanceKm, createdAt: run.createdAt,
+      volunteer: { name: run.volunteerId || 'Volunteer' }, collectionPoint: run.collectionPoint, shelter: run.shelter,
+    }))];
   },
   updateRun: async (id, status) => {
     if (!isDemo()) {
+      if (String(id).startsWith('community-run-')) {
+        const volunteerId = await actorId();
+        return request(`/community-runs/${encodeURIComponent(id)}/status?status=${encodeURIComponent(status)}`, {
+          method: 'POST', headers: { 'X-Actor-Id': volunteerId },
+        });
+      }
       const volunteerId = await actorId();
       const endpoint = status === 'IN_TRANSIT' ? `/claims/${encodeURIComponent(id)}/pickup`
         : status === 'DELIVERED' ? `/claims/${encodeURIComponent(id)}/deliver`
@@ -479,16 +539,75 @@ export const api = {
   },
 
   // Manager inbox & run approvals
-  getDonationsInbox: async () => seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX),
+  getDonationsInbox: async () => {
+    if (isDemo()) return seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX);
+    const [donations, points] = await Promise.all([
+      request('/donations?status=SUBMITTED'),
+      api.getCollectionPoints(),
+    ]);
+    return donations.map((d) => mapDonation(d, points));
+  },
   confirmDonation: async (id) => {
+    if (!isDemo()) {
+      const coordinatorId = await actorId();
+      return request(`/donations/${encodeURIComponent(id)}/confirm`, {
+        method: 'POST',
+        headers: { 'X-Actor-Id': coordinatorId },
+      });
+    }
     writeStore('br-donations-inbox', seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX).filter((d) => d.id !== id));
     return { ok: true };
   },
-  getRunRequests: async () => seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.status === 'PENDING'),
+  getRunRequests: async () => {
+    if (isDemo()) return seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.status === 'PENDING');
+    const [claims, communityRuns, points, shelters] = await Promise.all([
+      request('/claims?status=REQUESTED'), request('/community-runs?status=PENDING'), api.getCollectionPoints(), api.getShelters(),
+    ]);
+    return [...claims.map((claim) => ({
+      id: claim.claimId,
+      itemType: claim.itemType,
+      quantity: claim.quantity,
+      urgency: shelters.find((s) => String(s.id) === String(claim.shelterId))?.urgency ?? 1,
+      status: 'PENDING',
+      createdAt: claim.createdAt,
+      volunteer: { name: claim.volunteerId || 'Volunteer' },
+      collectionPoint: points.find((p) => String(p.id) === String(claim.cpId)) || { id: claim.cpId, name: claim.cpId },
+      shelter: shelters.find((s) => String(s.id) === String(claim.shelterId)) || { id: claim.shelterId, name: claim.shelterId },
+    })), ...communityRuns.map((run) => ({
+      id: run.id, itemType: run.itemType, quantity: run.quantity, urgency: run.urgency,
+      status: 'PENDING', createdAt: run.createdAt, volunteer: { name: run.volunteerId || 'Volunteer' },
+      collectionPoint: run.collectionPoint, shelter: run.shelter,
+    }))];
+  },
   decideRunRequest: async (id, decision) => {
+    if (!isDemo()) {
+      if (String(id).startsWith('community-run-')) {
+        return request(`/community-runs/${encodeURIComponent(id)}/decision?decision=${encodeURIComponent(decision)}`, { method: 'POST' });
+      }
+      const coordinatorId = await actorId();
+      return request(`/claims/${encodeURIComponent(id)}/${decision === 'APPROVE' ? 'approve' : 'decline'}`, {
+        method: 'POST', headers: { 'X-Actor-Id': coordinatorId },
+      });
+    }
     const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
     writeStore('br-run-requests', seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.id !== id));
     writeStore('br-my-runs', seedOnce('br-my-runs', INITIAL_RUN_REQUESTS).map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
     return { ok: true };
+  },
+  getCommunityRequests: async () => {
+    if (isDemo()) return readStore('br-community-needs');
+    return request('/community-requests');
+  },
+  createCommunityRequest: async ({ title, address, itemType, quantity, urgency = 3, latitude, longitude }) => {
+    if (isDemo()) {
+      const entry = { id: `need-${Date.now()}`, title, address, itemType, quantity: Number(quantity), urgency: Number(urgency), latitude, longitude, fulfilled: false };
+      writeStore('br-community-needs', [entry, ...readStore('br-community-needs')]);
+      return entry;
+    }
+    const volunteerId = await actorId();
+    return request('/community-requests', {
+      method: 'POST', headers: { 'X-Actor-Id': volunteerId },
+      body: JSON.stringify({ title, address, itemType, quantity: Number(quantity), urgency: Number(urgency), latitude, longitude }),
+    });
   },
 };
