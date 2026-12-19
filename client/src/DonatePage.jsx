@@ -5,7 +5,7 @@ import LocationBar from './LocationBar.jsx';
 import { Banner, Empty, ITEM_TYPES, PageHead, fmt, itemLabel } from './ui.jsx';
 
 const MAX_NOTE = 200;
-const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', requestId: '' };
+const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', exactAddress: '', photo: '' };
 
 export default function DonatePage() {
   const geo = useGeo();
@@ -15,6 +15,8 @@ export default function DonatePage() {
   const [touchedHub, setTouchedHub] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { kind: 'ok' | 'err', text }
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [showExactLocation, setShowExactLocation] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -62,7 +64,24 @@ export default function DonatePage() {
   };
   const qty = Number(form.quantity);
   const qtyValid = Number.isInteger(qty) && qty >= 1 && qty <= 10000;
+  const latitude = geo.coords?.lat ?? null;
+  const longitude = geo.coords?.lng ?? null;
   const nearestId = sorted[0]?.km != null ? String(sorted[0].id) : null;
+
+  const handlePhoto = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setResult({ kind: 'err', text: 'Choose a photo smaller than 3 MB.' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setPhotoPreview(String(reader.result));
+      setForm((f) => ({ ...f, photo: String(reader.result) }));
+    };
+    reader.readAsDataURL(file);
+  };
 
   async function submit(e) {
     e.preventDefault();
@@ -74,8 +93,10 @@ export default function DonatePage() {
         collectionPointId: effectiveCpId,
         itemType: form.itemType,
         quantity: qty,
-        pickupNote: form.pickupNote.trim(),
-        ...(form.requestId ? { requestId: form.requestId } : {}),
+        pickupNote: [form.pickupNote.trim(), form.exactAddress.trim()].filter(Boolean).join(' · '),
+        latitude,
+        longitude,
+        photo: form.photo,
       });
       const hub = sorted.find((p) => String(p.id) === effectiveCpId);
       setResult({
@@ -83,7 +104,7 @@ export default function DonatePage() {
         text: `${qty} \u00d7 ${itemLabel(form.itemType)} logged for ${hub?.name ?? 'the hub'}. The inventory manager will confirm once it arrives.`,
       });
       setForm((f) => ({ ...INITIAL, collectionPointId: effectiveCpId || f.collectionPointId }));
-      loadNearbyRequests();
+      setPhotoPreview('');
     } catch (err) {
       setResult({ kind: 'err', text: err?.message || 'The donation could not be saved. Try again.' });
     } finally {
@@ -100,6 +121,14 @@ export default function DonatePage() {
       />
 
       <LocationBar geo={geo} areas={points} />
+
+      <div className="donation-route" aria-label="Donation route">
+        <div><span>1</span><strong>Donor</strong><small>You submit from {geo.coords ? 'your location' : 'your area'}</small></div>
+        <i>→</i>
+        <div><span>2</span><strong>Collection hub</strong><small>{sorted[0]?.name || 'Nearest available hub'}</small></div>
+        <i>→</i>
+        <div><span>3</span><strong>Shelter</strong><small>Matched after confirmation</small></div>
+      </div>
 
       <div className="donate-grid">
         <form className="panel" onSubmit={submit} noValidate>
@@ -175,6 +204,46 @@ export default function DonatePage() {
                 onChange={set('pickupNote')}
                 placeholder="When you plan to arrive, or anything the manager should know"
               />
+            </div>
+
+            <div className="location-details">
+              <div className="location-actions">
+                <button type="button" className="btn btn--sm" onClick={() => geo.request?.()}>
+                  Use my current location
+                </button>
+                <button type="button" className="btn btn--sm btn--ghost" onClick={() => setShowExactLocation((value) => !value)}>
+                  {showExactLocation ? 'Hide exact details' : 'Fill exact details'}
+                </button>
+              </div>
+              {geo.coords && <p className="hint">Current location: {geo.coords.lat.toFixed(5)}, {geo.coords.lng.toFixed(5)}</p>}
+              {showExactLocation && (
+                <div className="form-row">
+                  <div className="field" style={{ gridColumn: '1 / -1' }}>
+                    <label className="label" htmlFor="exact-address">Exact address or landmark <span className="hint">Optional</span></label>
+                    <input id="exact-address" className="input" type="text" value={form.exactAddress} onChange={set('exactAddress')} placeholder="House number, landmark, floor, gate, or pickup address" />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="field">
+              <label className="label" htmlFor="donation-photo">Inventory photo</label>
+              <input id="donation-photo" className="input" type="file" accept="image/*" onChange={handlePhoto} />
+              {photoPreview && <img className="donation-photo-preview" src={photoPreview} alt="Donation inventory preview" />}
+            </div>
+
+            <div className="field">
+              <input
+                id="exact-location"
+                type="checkbox"
+                className="toggle"
+                checked={showExactLocation}
+                onChange={(e) => setShowExactLocation(e.target.checked)}
+              />
+              <label className="label" htmlFor="exact-location">
+                Share exact location
+                <span className="hint">Enable to share your precise location coordinates.</span>
+              </label>
             </div>
 
             <div className="form-actions">

@@ -230,6 +230,8 @@ export default function VolunteerPage() {
                   <li key={key} className="match" aria-current={active} onClick={() => setSelectedKey(key)}>
                     <div className="match-top">
                       <span>
+                        {m.kind === 'DONOR_PICKUP' && <span className="tag">Donor → hub</span>}
+                        {m.kind === 'HUB_TO_NEED' && <span className="tag">Hub → need</span>}
                         <span className="match-rank num">{String(i + 1).padStart(2, '0')}</span>
                         <span className="match-item">{itemLabel(m.itemType)}</span>
                       </span>

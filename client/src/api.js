@@ -1,4 +1,4 @@
-import { fetchAuthSession } from 'aws-amplify/auth';
+import { fetchAuthSession, getCurrentUser } from 'aws-amplify/auth';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -88,84 +88,26 @@ const seedOnce = (key, fallback) => {
 };
 const isDemo = () => localStorage.getItem('blanket-run-demo') === 'true';
 
-const INITIAL_RUN_REQUESTS = [
-  {
-    id: 'run-demo-1',
-    itemType: 'BLANKET',
-    quantity: 20,
-    urgency: 5,
-    status: 'PENDING',
-    distanceKm: 1.2,
-    createdAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
-    volunteer: { name: 'Aarav Sharma' },
-    collectionPoint: { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330 },
-    shelter: { id: 'sh-1', name: 'Junction Night Shelter', address: 'Near Prayagraj Junction Platform 1', latitude: 25.4448, longitude: 81.8256 },
-  },
-  {
-    id: 'run-demo-2',
-    itemType: 'JACKET_ADULT',
-    quantity: 12,
-    urgency: 4,
-    status: 'PENDING',
-    distanceKm: 4.8,
-    createdAt: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
-    volunteer: { name: 'Priya Verma' },
-    collectionPoint: { id: 'cp-2', name: 'Teliyarganj Campus Drop-off', address: 'MNNIT Gate 1, Teliyarganj, Prayagraj', latitude: 25.4920, longitude: 81.8639 },
-    shelter: { id: 'sh-2', name: 'Sangam Ghat Relief Camp', address: 'Parade Ground, Daraganj, Prayagraj', latitude: 25.4310, longitude: 81.8840 },
-  },
-];
+async function actorId() {
+  if (isDemo()) return 'demo-volunteer';
+  try {
+    const user = await getCurrentUser();
+    return user.username;
+  } catch {
+    throw new Error('Sign in before claiming or updating a run.');
+  }
+}
 
-const INITIAL_DONATIONS_INBOX = [
-  {
-    id: 'don-inbox-1',
-    itemType: 'BLANKET',
-    quantity: 15,
-    pickupNote: 'Dropped at front desk by hostel volunteers',
-    status: 'SUBMITTED',
-    createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
-    donor: { name: 'Rohan Gupta' },
-    collectionPoint: { id: 'cp-1', name: 'Civil Lines Community Hub' },
-  },
-  {
-    id: 'don-inbox-2',
-    itemType: 'SWEATER_KID',
-    quantity: 10,
-    pickupNote: 'Two sealed bags',
-    status: 'SUBMITTED',
-    createdAt: new Date(Date.now() - 55 * 60 * 1000).toISOString(),
-    donor: { name: 'Meera Nair' },
-    collectionPoint: { id: 'cp-3', name: 'Katra Winter Relief Desk' },
-  },
-];
+const uuid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-const INITIAL_DONATION_REQUESTS = [
-  {
-    id: 'vdr-demo-1',
-    itemType: 'BLANKET',
-    quantity: 30,
-    donated: 10,
-    status: 'APPROVED',
-    locality: 'Civil Lines Community Hub',
-    note: 'Night outreach around Subhash Chowk',
-    createdAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
-    volunteer: { name: 'Aarav Sharma' },
-    latitude: 25.4530,
-    longitude: 81.8330,
-  },
-  {
-    id: 'vdr-demo-2',
-    itemType: 'SHAWL',
-    quantity: 20,
-    donated: 0,
-    status: 'PENDING',
-    locality: 'Katra Winter Relief Desk',
-    note: 'Needed for elderly residents near Katra market',
-    createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-    volunteer: { name: 'Priya Verma' },
-    latitude: 25.4645,
-    longitude: 81.8520,
-  },
-];
+const claimStatus = (status) => {
+  const value = String(status || '').toUpperCase();
+  if (value === 'CLAIMED' || value === 'HOLD') return 'APPROVED';
+  if (value === 'PICKED_UP') return 'IN_TRANSIT';
+  if (value === 'DELIVERED') return 'DELIVERED';
+  if (value === 'CANCELLED' || value === 'EXPIRED') return 'DECLINED';
+  return value;
+};
 
 const DEMO_HUBS = [
   { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330, totalStock: 65, stockSummary: { BLANKET: 45, JACKET_ADULT: 20 } },
@@ -269,21 +211,17 @@ export const api = {
   },
 
   // Donor
-  createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, requestId }) => {
-    const qty = Number(quantity);
+  createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, latitude, longitude, photo }) => {
     let res = { status: 'RECEIVED' };
     if (!isDemo()) {
+      const donorId = await actorId();
       res = await request(`/collection-points/${encodeURIComponent(collectionPointId)}/donations`, {
         method: 'POST',
         headers: {
-          'Idempotency-Key': crypto.randomUUID(),
+          'X-Actor-Id': donorId,
+          'Idempotency-Key': uuid(),
         },
-        body: JSON.stringify({
-          itemType,
-          qty,
-          note: pickupNote || '',
-          ...(requestId ? { requestId } : {}),
-        }),
+        body: JSON.stringify({ itemType, qty: Number(quantity), note: pickupNote || '' }),
       });
     }
     const points = await api.getCollectionPoints().catch(() => []);
@@ -293,7 +231,9 @@ export const api = {
       itemType,
       quantity: qty,
       pickupNote: pickupNote || '',
-      requestId: requestId || undefined,
+      latitude: latitude ?? null,
+      longitude: longitude ?? null,
+      photo: photo || '',
       status: 'RECEIVED',
       createdAt: new Date().toISOString(),
       collectionPoint: cp,
@@ -384,13 +324,107 @@ export const api = {
             matchableQty: Math.min(available, req.remainingNeed),
             collectionPoint: cp,
             shelter: s,
+            shelterRequestVersion: req.version,
           });
         }
       }
     }
+    const donorListings = readStore('br-my-donations', []).filter((d) => ['RECEIVED', 'SUBMITTED'].includes(String(d.status).toUpperCase()));
+    donorListings.forEach((donation) => {
+      let hub = cps[0];
+      if (donation.latitude != null && donation.longitude != null && cps.length) {
+        hub = [...cps].sort((a, b) => haversineKm({ latitude: donation.latitude, longitude: donation.longitude }, a) - haversineKm({ latitude: donation.latitude, longitude: donation.longitude }, b))[0];
+      }
+      if (!hub) return;
+      list.push({
+        id: `donor-pickup:${donation.id}`,
+        kind: 'DONOR_PICKUP',
+        itemType: donation.itemType,
+        distanceKm: haversineKm({ latitude: donation.latitude || hub.latitude, longitude: donation.longitude || hub.longitude }, hub),
+        urgency: 4,
+        matchableQty: Number(donation.quantity || 0),
+        collectionPoint: { id: `donor:${donation.id}`, name: 'Donor pickup', address: `${donation.latitude ?? '—'}, ${donation.longitude ?? '—'}`, latitude: donation.latitude, longitude: donation.longitude },
+        shelter: hub,
+      });
+    });
+
+    const communityNeeds = readStore('br-community-needs', []);
+    communityNeeds.filter((need) => !need.fulfilled).forEach((need) => {
+      let hub = cps[0];
+      if (need.latitude != null && need.longitude != null && cps.length) {
+        hub = [...cps].sort((a, b) => haversineKm({ latitude: need.latitude, longitude: need.longitude }, a) - haversineKm({ latitude: need.latitude, longitude: need.longitude }, b))[0];
+      }
+      if (!hub) return;
+      list.push({
+        id: `need-run:${need.id}`,
+        kind: 'HUB_TO_NEED',
+        itemType: need.itemType,
+        distanceKm: haversineKm(hub, { latitude: need.latitude, longitude: need.longitude }),
+        urgency: Number(need.urgency || 3),
+        matchableQty: Number(need.quantity || 0),
+        collectionPoint: hub,
+        shelter: { id: need.id, name: need.title || 'Community need', address: need.address || `${need.latitude}, ${need.longitude}`, latitude: need.latitude, longitude: need.longitude },
+      });
+    });
+
+    writeStore('br-last-hubs', cps);
+    writeStore('br-last-shelters', shelters);
     return list.sort((a, b) => b.urgency - a.urgency || a.distanceKm - b.distanceKm);
   },
   requestRun: async (match) => {
+    if (match.kind === 'DONOR_PICKUP' || match.kind === 'HUB_TO_NEED') {
+      const run = {
+        id: `run-${Date.now()}`,
+        kind: match.kind,
+        itemType: match.itemType,
+        quantity: match.matchableQty,
+        urgency: match.urgency,
+        status: 'PENDING',
+        distanceKm: match.distanceKm,
+        createdAt: new Date().toISOString(),
+        volunteer: { name: isDemo() ? 'Demo Volunteer' : 'Current Volunteer' },
+        collectionPoint: match.collectionPoint,
+        shelter: match.shelter,
+      };
+      writeStore('br-my-runs', [run, ...readStore('br-my-runs')]);
+      writeStore('br-run-requests', [run, ...readStore('br-run-requests')]);
+      return run;
+    }
+
+    if (!isDemo()) {
+      const volunteerId = await actorId();
+      const claim = await request('/claims', {
+        method: 'POST',
+        headers: {
+          'X-Actor-Id': volunteerId,
+          'Idempotency-Key': uuid(),
+        },
+        body: JSON.stringify({
+          cpId: match.collectionPoint.id,
+          itemType: match.itemType,
+          shelterId: match.shelter.id,
+          quantity: Number(match.matchableQty),
+          requestVersion: match.shelterRequestVersion || 1,
+        }),
+      });
+
+      const run = {
+        id: claim.claimId,
+        itemType: claim.itemType,
+        quantity: claim.quantity,
+        urgency: match.urgency,
+        status: claimStatus(claim.status),
+        distanceKm: match.distanceKm,
+        createdAt: claim.createdAt,
+        volunteer: { name: 'Current Volunteer' },
+        collectionPoint: match.collectionPoint,
+        shelter: match.shelter,
+        expiresAt: claim.expiresAt,
+      };
+      writeStore('br-my-runs', [run, ...readStore('br-my-runs')]);
+      return run;
+    }
+
     const run = {
       id: `run-${Date.now()}`,
       itemType: match.itemType,
@@ -407,8 +441,37 @@ export const api = {
     writeStore('br-run-requests', [run, ...seedOnce('br-run-requests', INITIAL_RUN_REQUESTS)]);
     return run;
   },
-  getMyRuns: async () => seedOnce('br-my-runs', INITIAL_RUN_REQUESTS),
+  getMyRuns: async () => {
+    if (isDemo()) return readStore('br-my-runs');
+    const volunteerId = await actorId();
+    const claims = await request('/claims/mine', { headers: { 'X-Actor-Id': volunteerId } });
+    return claims.map((claim) => {
+      const collectionPoints = readStore('br-last-hubs', []);
+      const shelters = readStore('br-last-shelters', []);
+      return {
+        id: claim.claimId,
+        itemType: claim.itemType,
+        quantity: claim.quantity,
+        status: claimStatus(claim.status),
+        distanceKm: null,
+        createdAt: claim.createdAt,
+        expiresAt: claim.expiresAt,
+        volunteer: { name: 'Current Volunteer' },
+        collectionPoint: collectionPoints.find((cp) => cp.id === claim.cpId) || { id: claim.cpId, name: claim.cpId, address: 'Collection point' },
+        shelter: shelters.find((s) => s.id === claim.shelterId) || { id: claim.shelterId, name: claim.shelterId, address: 'Shelter' },
+      };
+    });
+  },
   updateRun: async (id, status) => {
+    if (!isDemo()) {
+      const volunteerId = await actorId();
+      const endpoint = status === 'IN_TRANSIT' ? `/claims/${encodeURIComponent(id)}/pickup`
+        : status === 'DELIVERED' ? `/claims/${encodeURIComponent(id)}/deliver`
+          : status === 'DECLINED' ? `/claims/${encodeURIComponent(id)}/cancel` : null;
+      if (!endpoint) throw new Error('Unsupported run status update.');
+      return request(endpoint, { method: 'POST', headers: { 'X-Actor-Id': volunteerId } });
+    }
+
     const update = (arr) => arr.map((r) => (r.id === id ? { ...r, status } : r));
     writeStore('br-my-runs', update(seedOnce('br-my-runs', INITIAL_RUN_REQUESTS)));
     writeStore('br-run-requests', update(seedOnce('br-run-requests', INITIAL_RUN_REQUESTS)));
