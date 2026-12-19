@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { api } from './api.js';
+import { api, canonicalFlowEnabled } from './api.js';
 import AppLayout from './AppLayout.jsx';
 import CollectionPointsPage from './CollectionPointsPage.jsx';
 import DashboardPage from './DashboardPage.jsx';
+import DeliveryReportsPage from './DeliveryReportsPage.jsx';
 import DonatePage from './DonatePage.jsx';
 import DonationRequestsPage from './DonationRequestsPage.jsx';
 import DonationsInboxPage from './DonationsInboxPage.jsx';
@@ -13,9 +14,7 @@ import LandingPage from './LandingPage.jsx';
 import MyDonationsPage from './MyDonationsPage.jsx';
 import MyRunsPage from './MyRunsPage.jsx';
 import ProfilePage from './ProfilePage.jsx';
-import RaiseRequestPage from './RaiseRequestPage.jsx';
 import ShelterNeedsPage from './ShelterNeedsPage.jsx';
-import ShelterPortalPage from './ShelterPortalPage.jsx';
 import VolunteerPage from './VolunteerPage.jsx';
 import VolunteerRequestsPage from './VolunteerRequestsPage.jsx';
 import { useAuth } from './context/AuthContext.jsx';
@@ -26,13 +25,16 @@ function AppRoutes() {
   const navigate = useNavigate();
   const [demoMode, setDemoMode] = useState(() => localStorage.getItem('blanket-run-demo') === 'true');
   const [demoRole, setDemoRole] = useState(() => localStorage.getItem('blanket-run-demo-role') || 'DONOR');
+  const [selectedMemberRole, setSelectedMemberRole] = useState(null);
   const [badges, setBadges] = useState({});
 
+  const memberRoles = [...new Set((member?.groups?.length ? member.groups : [member?.role]).map(normalizeRole))];
+  const role = member
+    ? (memberRoles.includes(selectedMemberRole) ? selectedMemberRole : memberRoles[0])
+    : normalizeRole(demoRole);
   const user = member
-    ? { name: member.name, role: normalizeRole(member.role), email: member.email }
+    ? { id: member.id, name: member.name, role, email: member.email }
     : { name: `Demo ${normalizeRole(demoRole).replaceAll('_', ' ')}`, role: normalizeRole(demoRole) };
-
-  const role = normalizeRole(user.role);
 
   useEffect(() => {
     if ((!member && !demoMode) || role !== 'INVENTORY_MANAGER') return undefined;
@@ -40,13 +42,15 @@ function AppRoutes() {
     Promise.all([
       api.getDonationsInbox().catch(() => []),
       api.getRunRequests().catch(() => []),
-      api.getDonationRequestsInbox().catch(() => []),
-    ]).then(([inbox, reqs, donReqs]) => {
+      (canonicalFlowEnabled ? Promise.resolve([]) : api.getDonationRequestsInbox().catch(() => [])),
+      (canonicalFlowEnabled ? api.getDeliveryReports().catch(() => []) : Promise.resolve([])),
+    ]).then(([inbox, reqs, donReqs, deliveryReports]) => {
       if (!live) return;
       setBadges({
         '/inbox': inbox.length,
         '/requests': reqs.length,
         '/donation-requests': donReqs.length,
+        '/deliveries': deliveryReports.length,
       });
     });
     return () => { live = false; };
@@ -73,8 +77,12 @@ function AppRoutes() {
 
   const handleRoleChange = (nextRole) => {
     const normalized = normalizeRole(nextRole);
-    localStorage.setItem('blanket-run-demo-role', normalized);
-    setDemoRole(normalized);
+    if (demoMode) {
+      localStorage.setItem('blanket-run-demo-role', normalized);
+      setDemoRole(normalized);
+    } else if (memberRoles.includes(normalized)) {
+      setSelectedMemberRole(normalized);
+    }
   };
 
   const handleLogout = async () => {
@@ -97,7 +105,9 @@ function AppRoutes() {
           <AppLayout
             user={user}
             badges={badges}
-            onRoleChange={demoMode ? handleRoleChange : undefined}
+            onRoleChange={demoMode || memberRoles.length > 1 ? handleRoleChange : undefined}
+            roleOptions={demoMode ? undefined : memberRoles}
+            demoMode={demoMode}
             onLogout={handleLogout}
           />
         }
@@ -105,15 +115,15 @@ function AppRoutes() {
         <Route index element={only(['INVENTORY_MANAGER'], <DashboardPage />)} />
         <Route path="donate" element={only(['DONOR'], <DonatePage />)} />
         <Route path="my-donations" element={only(['DONOR'], <MyDonationsPage />)} />
-        <Route path="runs" element={only(['VOLUNTEER'], <VolunteerPage />)} />
+        <Route path="runs" element={only(['VOLUNTEER', 'DONOR'], <VolunteerPage contributeOnly={role === 'DONOR'} currentUserId={user.id} />)} />
         <Route path="my-runs" element={only(['VOLUNTEER'], <MyRunsPage />)} />
-        <Route path="raise" element={only(['VOLUNTEER'], <RaiseRequestPage />)} />
+        <Route path="raise" element={only(['VOLUNTEER'], <ShelterNeedsPage volunteerOnly />)} />
         <Route path="inbox" element={only(['INVENTORY_MANAGER'], <DonationsInboxPage />)} />
         <Route path="requests" element={only(['INVENTORY_MANAGER'], <VolunteerRequestsPage />)} />
-        <Route path="donation-requests" element={only(['INVENTORY_MANAGER'], <DonationRequestsPage />)} />
+        <Route path="deliveries" element={canonicalFlowEnabled ? only(['INVENTORY_MANAGER'], <DeliveryReportsPage />) : <Navigate to="/" replace />} />
+        <Route path="donation-requests" element={canonicalFlowEnabled ? <Navigate to="/" replace /> : only(['INVENTORY_MANAGER'], <DonationRequestsPage />)} />
         <Route path="hubs" element={only(['INVENTORY_MANAGER'], <CollectionPointsPage />)} />
         <Route path="shelters" element={only(['INVENTORY_MANAGER'], <ShelterNeedsPage />)} />
-        <Route path="shelter" element={only(['SHELTER'], <ShelterPortalPage user={user} />)} />
         <Route path="profile" element={<ProfilePage user={user} />} />
         <Route
           path="*"

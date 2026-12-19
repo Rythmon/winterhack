@@ -13,11 +13,11 @@
   grid-template-areas: 'intro panel' 'sample panel' 'roles panel'; align-content: start;
 }
 .lp-intro { grid-area: intro; padding-top: var(--s-6); }
-.lp-title { font: 500 clamp(40px, 6vw, 68px)/1.02 var(--font-serif); letter-spacing: -0.02em; color: var(--ink); }
+.lp-title { font: 650 clamp(38px, 5.5vw, 62px)/1.08 var(--font-serif); letter-spacing: -0.035em; color: var(--ink); }
 .lp-lede { margin-top: var(--s-5); max-width: 52ch; font-size: 17px; line-height: 1.6; color: var(--ink-2); }
 
 .lp-panel { grid-area: panel; align-self: start; position: sticky; top: var(--s-5); margin-top: var(--s-6); padding: var(--s-5) var(--s-5) var(--s-4); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); }
-.lp-panel-title { font: 500 24px/1.2 var(--font-serif); margin-bottom: var(--s-4); }
+.lp-panel-title { font: 650 23px/1.2 var(--font-serif); margin-bottom: var(--s-4); }
 .lp-toggle { margin: -4px -6px -4px auto; padding: 4px 6px; border: 0; background: none; color: var(--accent-ink); font-size: 13px; font-weight: 500; cursor: pointer; }
 .lp-toggle:hover { text-decoration: underline; }
 .lp-submit { min-height: 44px; margin-top: 4px; }

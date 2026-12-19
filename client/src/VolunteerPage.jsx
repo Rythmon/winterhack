@@ -4,7 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { api } from './api';
 import { coordsOf, fmtKm, kmFrom, useGeo } from './geo.js';
 import LocationBar from './LocationBar.jsx';
-import { Banner, Empty, Icon, PageHead, Pill, SkeletonRows, Urgency, fmt, itemLabel } from './ui.jsx';
+import { Banner, Empty, Icon, PageHead, Pill, RouteStops, SkeletonRows, Urgency, fmt, itemLabel } from './ui.jsx';
 
 const DEFAULT_CENTER = [25.4358, 81.8463];
 const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -78,7 +78,7 @@ function RouteMap({ matches, selected, origin, hubs: hubList }) {
     }
 
     if (selected && pos(aHub) && pos(aShelter)) {
-      const line = L.polyline([pos(aHub), pos(aShelter)], { color: '#b5441b', weight: 2.5, dashArray: '6 6' }).addTo(g);
+      const line = L.polyline([pos(aHub), pos(aShelter)], { color: '#315f82', weight: 2.5, dashArray: '6 6' }).addTo(g);
       const bounds = line.getBounds();
       if (origin) bounds.extend([origin.lat, origin.lng]);
       m.fitBounds(bounds, { padding: [48, 48], maxZoom: 14 });
@@ -110,7 +110,7 @@ function RouteMap({ matches, selected, origin, hubs: hubList }) {
   );
 }
 
-export default function VolunteerPage() {
+export default function VolunteerPage({ contributeOnly = false, currentUserId = null }) {
   const geo = useGeo();
   const [radius, setRadius] = useState(25);
   const [matches, setMatches] = useState(null);
@@ -118,12 +118,17 @@ export default function VolunteerPage() {
   const [requested, setRequested] = useState(() => new Set());
   const [requesting, setRequesting] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [contributionAmounts, setContributionAmounts] = useState({});
+  const [takenRuns, setTakenRuns] = useState([]);
+  const [contributionTotals, setContributionTotals] = useState({});
+  const [contributing, setContributing] = useState(null);
   const [hubs, setHubs] = useState([]);
 
   const lat = geo.coords?.lat;
   const lng = geo.coords?.lng;
 
   useEffect(() => {
+    if (contributeOnly) return undefined;
     let live = true;
     const t = setTimeout(() => { if (live) setMatches(null); }, 0);
     api
@@ -138,7 +143,18 @@ export default function VolunteerPage() {
       live = false;
       clearTimeout(t);
     };
-  }, [lat, lng, radius]);
+  }, [contributeOnly, lat, lng, radius]);
+
+  useEffect(() => {
+    let live = true;
+    api.getTakenRuns().then(async (runs) => {
+      if (!live) return;
+      setTakenRuns(runs);
+      const totals = await Promise.all(runs.map(async (run) => [run.id, await api.getContributionSummary(run.id).catch(() => ({ totalPromised: 0, count: 0 }))]));
+      if (live) setContributionTotals(Object.fromEntries(totals));
+    }).catch((error) => { if (live) setNotice({ kind: 'err', text: error?.message || 'Could not load taken runs.' }); });
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -173,7 +189,7 @@ export default function VolunteerPage() {
       setRequested((s) => new Set(s).add(key));
       setNotice({
         kind: 'ok',
-        text: `Request sent for ${fmt(m.matchableQty)} \u00d7 ${itemLabel(m.itemType)} to ${m.shelter?.name}. You will see it under My runs once the inventory manager approves.`,
+        text: `Run requested for ${fmt(m.matchableQty)} \u00d7 ${itemLabel(m.itemType)} to ${m.shelter?.name}. It will appear in My runs after manager approval.`,
       });
     } catch (e) {
       setNotice({ kind: 'err', text: e?.message || 'Could not send the request.' });
@@ -182,21 +198,78 @@ export default function VolunteerPage() {
     }
   }
 
+  async function contribute(run) {
+    setContributing(run.id);
+    setNotice(null);
+    try {
+      await api.promiseContribution(run.id, contributionAmounts[run.id]);
+      const summary = await api.getContributionSummary(run.id);
+      setContributionTotals((current) => ({ ...current, [run.id]: summary }));
+      setContributionAmounts((current) => ({ ...current, [run.id]: '' }));
+      setNotice({ kind: 'ok', text: 'Your contribution promise was saved. No payment was collected.' });
+    } catch (error) {
+      setNotice({ kind: 'err', text: error?.message || 'Could not save your promise.' });
+    } finally {
+      setContributing(null);
+    }
+  }
+
+  async function cancelPromise(run) {
+    const promise = contributionTotals[run.id]?.myPromise;
+    if (!promise) return;
+    setContributing(run.id);
+    setNotice(null);
+    try {
+      await api.cancelContribution(run.id, promise.promiseId ?? promise.id);
+      const summary = await api.getContributionSummary(run.id);
+      setContributionTotals((current) => ({ ...current, [run.id]: summary }));
+      setNotice({ kind: 'ok', text: 'Your contribution promise was cancelled.' });
+    } catch (error) {
+      setNotice({ kind: 'err', text: error?.message || 'Could not cancel your promise.' });
+    } finally {
+      setContributing(null);
+    }
+  }
+
   return (
     <>
       <PageHead
         eyebrow="Nearby runs"
-        title="Runs you can take"
-        lede="Pickups close to you, matched to shelters that need them. Request a run and the inventory manager will approve it."
+        title={contributeOnly ? 'Runs you can support' : 'Runs you can take'}
+        lede={contributeOnly ? 'Promise an amount to support a run. No payment is collected here.' : 'Pickups close to you, matched to shelters that need them. The inventory manager approves run requests.'}
       />
 
-      <LocationBar geo={geo} areas={areas} />
+      {!contributeOnly && <LocationBar geo={geo} areas={areas} />}
 
       {notice && (
         <div style={{ marginBottom: 20 }}>
           <Banner kind={notice.kind} onClose={() => setNotice(null)}>{notice.text}</Banner>
         </div>
       )}
+
+      {takenRuns.length > 0 && <section className="panel" style={{ marginBottom: 20 }} aria-label="Taken runs">
+        <div className="panel-head"><div><h2 className="panel-title">Taken runs</h2><div className="row-sub">Deliveries assigned to a volunteer. Donors and other volunteers can promise support.</div></div><span className="panel-meta num">{takenRuns.length}</span></div>
+          <ul className="rows">
+            {takenRuns.map((run) => <li key={run.id} className="row row--wrap">
+              <div className="row-main">
+                <div className="row-title"><span className="tag">Taken</span> {fmt(run.quantity ?? run.matchableQty)} × {itemLabel(run.itemType)}</div>
+                <RouteStops from={run.collectionPoint} to={run.shelter} />
+                <div className="row-sub num">₹{fmt(contributionTotals[run.id]?.totalPromised ?? 0)} promised by {fmt(contributionTotals[run.id]?.count ?? 0)} contributors</div>
+              </div>
+              <div className="row-end" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {contributionTotals[run.id]?.myPromise && <button type="button" className="btn btn--sm" disabled={contributing === run.id} onClick={() => cancelPromise(run)}>Back off promise</button>}
+                {!(currentUserId && String(run.volunteerId) === String(currentUserId)) && <>
+                <input className="input" style={{ width: 110 }} type="number" min="1" inputMode="numeric" value={contributionAmounts[run.id] ?? ''} onChange={(event) => setContributionAmounts((current) => ({ ...current, [run.id]: event.target.value }))} placeholder="₹ amount" aria-label={`Promise amount for run ${run.id}`} />
+                <button type="button" className="btn btn--sm btn--primary" disabled={contributing === run.id} onClick={() => contribute(run)}>{contributing === run.id ? 'Saving…' : 'Be a contributor'}</button>
+                </>}
+              </div>
+            </li>)}
+          </ul>
+      </section>}
+
+      {contributeOnly && takenRuns.length === 0 && <div className="panel"><Empty title="No runs to support yet">Approved deliveries will appear here when a volunteer takes a run.</Empty></div>}
+
+      {!contributeOnly && <>
 
       <div className="toolbar">
         <div>
@@ -284,7 +357,7 @@ export default function VolunteerPage() {
                       >
                         {active ? 'Route selected' : 'Select route'}
                       </button>
-                      {sent ? (
+                      {!contributeOnly && (sent ? (
                         <Pill tone="warn">{typeof sent === 'string' ? sent.toLowerCase().replace(/^./, (c) => c.toUpperCase()) : 'Requested'}</Pill>
                       ) : (
                         <button
@@ -298,7 +371,7 @@ export default function VolunteerPage() {
                         >
                           {requesting === key ? 'Requesting\u2026' : 'Request this run'} <Icon name="arrow" size={14} />
                         </button>
-                      )}
+                      ))}
                     </div>
                   </li>
                 );
@@ -309,6 +382,7 @@ export default function VolunteerPage() {
 
         <RouteMap matches={ranked} selected={selected} origin={geo.coords} hubs={hubs} />
       </div>
+      </>}
     </>
   );
 }

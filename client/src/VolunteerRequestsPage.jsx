@@ -28,7 +28,7 @@ export default function VolunteerRequestsPage() {
 
   return (
     <>
-      <PageHead eyebrow="Volunteer requests" title="Runs waiting for approval" lede="Approving a run reserves the stock at its hub. Declining frees the run for others." />
+      <PageHead eyebrow="Volunteer requests" title="Runs waiting for approval" lede="Oldest requests appear first. Approving a run reserves stock at its hub; the backend enforces FCFS for each run." />
       {(error || notice) && <div style={{ marginBottom: 20 }}><Banner kind={notice?.kind ?? 'err'} onClose={notice ? () => setNotice(null) : undefined}>{notice?.text ?? error}</Banner></div>}
 
       {!reqs ? <div className="panel"><SkeletonRows count={3} /></div> : reqs.length === 0 ? (
