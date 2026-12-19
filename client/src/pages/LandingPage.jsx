@@ -1,69 +1,163 @@
-import { useState } from 'react'
-import { useAuth } from '../context/AuthContext'
-import '../landing.css'
+import { useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { Banner, BrandMark, Icon } from '../ui.jsx';
+import '../theme.css';
+import '../landing.css';
 
-function LandingPage({ onDemo }) {
-    const { login } = useAuth()
-    const [email, setEmail] = useState('')
-    const [password, setPassword] = useState('')
-    const [error, setError] = useState('')
-    const [submitting, setSubmitting] = useState(false)
+const STEPS = [
+  {
+    num: '01',
+    icon: 'plus',
+    title: 'Donate at a nearby hub',
+    body: 'Drop off blankets, jackets, sweaters, or shawls and log them to a collection point.',
+  },
+  {
+    num: '02',
+    icon: 'route',
+    title: 'Match & approve runs',
+    body: 'Volunteers request nearby shelter routes ranked by urgency; managers confirm stock.',
+  },
+  {
+    num: '03',
+    icon: 'building',
+    title: 'Deliver warmth',
+    body: 'Track every bundle from hub pickup to shelter delivery with live DynamoDB updates.',
+  },
+];
 
-    const submit = async (event) => {
-        event.preventDefault()
-        setError('')
-        setSubmitting(true)
+export default function LandingPage({ onDemo }) {
+  const { login } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-        try {
-            await login(email.trim(), password)
-        } catch (err) {
-            setError(err.message || 'Unable to sign in')
-        } finally {
-            setSubmitting(false)
-        }
+  const submit = async (event) => {
+    event.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      await login(email.trim(), password);
+    } catch (err) {
+      setError(err.message || 'Unable to sign in');
+    } finally {
+      setSubmitting(false);
     }
+  };
 
-    return (
-        <main className="landing">
-            <header className="landing-header">
-                <button className="landing-brand" type="button"><span>BR</span><strong>BLANKET RUN</strong></button>
-                <div className="landing-actions"><a href="#mission">Our mission</a><button onClick={() => document.querySelector('#login-card')?.scrollIntoView({ behavior: 'smooth' })}>Log in</button></div>
-            </header>
+  return (
+    <div className="land">
+      <header className="land-header">
+        <div className="land-header-inner">
+          <div className="land-brand">
+            <BrandMark size={26} />
+            <span>
+              <strong>Blanket Run</strong>
+              <small>Winter relief logistics</small>
+            </span>
+          </div>
+          <nav className="land-nav" aria-label="Landing">
+            <a href="#how-it-works">How it works</a>
+            <button
+              type="button"
+              className="btn btn--sm btn--ink"
+              onClick={() => document.querySelector('#login-card')?.scrollIntoView({ behavior: 'smooth' })}
+            >
+              Sign in
+            </button>
+          </nav>
+        </div>
+      </header>
 
-            <section className="landing-hero">
-                <div className="hero-copy">
-                    <p className="kicker">Community care, delivered</p>
-                    <h1>Warm clothes.<br /><em>Short journeys.</em></h1>
-                    <p className="hero-lead">Turn an unused blanket or jacket into a warm delivery for someone nearby.</p>
-                    <div className="hero-buttons"><button className="button-dark" onClick={() => document.querySelector('#login-card')?.scrollIntoView({ behavior: 'smooth' })}>Get involved</button><a className="button-light" href="#mission">How it works</a></div>
+      <main className="land-main">
+        <section className="land-hero">
+          <div className="land-copy">
+            <div className="eyebrow">Community care, coordinated</div>
+            <h1 className="land-title">
+              Warm clothes. <em>Short journeys.</em>
+            </h1>
+            <p className="land-lede">
+              Connect donated blankets and winter wear from local collection hubs to shelters that need them most—without waste or guesswork.
+            </p>
+
+            <div className="land-steps" id="how-it-works">
+              {STEPS.map((s) => (
+                <article key={s.num} className="land-step">
+                  <div className="land-step-head">
+                    <span className="mono land-step-num">{s.num}</span>
+                    <Icon name={s.icon} size={16} />
+                    <strong>{s.title}</strong>
+                  </div>
+                  <p>{s.body}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          <section className="panel land-card" id="login-card" aria-labelledby="login-heading">
+            <div className="panel-head">
+              <div>
+                <div className="eyebrow" style={{ marginBottom: 2 }}>Member access</div>
+                <h2 className="panel-title" id="login-heading">Sign in to Blanket Run</h2>
+              </div>
+              <Icon name="user" size={18} />
+            </div>
+
+            <form className="panel-body form" onSubmit={submit}>
+              {error && (
+                <Banner kind="err" onClose={() => setError('')}>
+                  {error}
+                </Banner>
+              )}
+
+              <div className="field">
+                <label className="label" htmlFor="login-email">Email</label>
+                <input
+                  id="login-email"
+                  className="input"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label className="label" htmlFor="login-password">Password</label>
+                <input
+                  id="login-password"
+                  className="input"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+
+              <button className="btn btn--primary btn--block" type="submit" disabled={submitting}>
+                {submitting ? 'Signing in\u2026' : 'Sign in securely'}
+                {!submitting && <Icon name="arrow" size={15} />}
+              </button>
+
+              {onDemo && (
+                <div className="land-demo">
+                  <div className="land-divider"><span>or</span></div>
+                  <button className="btn btn--block" type="button" onClick={onDemo}>
+                    Continue with temporary demo
+                  </button>
+                  <p className="hint" style={{ textAlign: 'center', marginTop: 8 }}>
+                    Preview Donor, Volunteer, and Inventory Manager views
+                  </p>
                 </div>
-                <div className="hero-visual" aria-label="Blanket Run illustration">
-                    <div className="route-line"></div>
-                    <div className="visual-card visual-card-one"><span>01</span><strong>List clothes</strong><small>At home or in a car</small></div>
-                    <div className="visual-card visual-card-two"><span>02</span><strong>Claim a pickup</strong><small>Close to you</small></div>
-                    <div className="visual-card visual-card-three"><span>03</span><strong>Deliver warmth</strong><small>Direct to a shelter</small></div>
-                </div>
-            </section>
-
-            <section className="mission-strip" id="mission">
-                <p>One network.<br />Three simple steps.</p>
-                <article><span>01</span><div><strong>DONATE</strong><p>Tell us what clothes you have and where to collect them.</p></div></article>
-                <article><span>02</span><div><strong>CONNECT</strong><p>Volunteers match available donations with shelter needs.</p></div></article>
-                <article><span>03</span><div><strong>DELIVER</strong><p>Warm items reach people who need them, without the waste.</p></div></article>
-            </section>
-
-            <section className="login-section" id="login-card">
-                <div><p className="kicker">Secure member access</p><h2>Sign in to continue.</h2></div>
-                <form onSubmit={submit}>
-                    <label>Email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
-                    <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Your password" required /></label>
-                    {error && <p className="auth-error">{error}</p>}
-                    <button className="button-dark login-button" type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in securely →'}</button>
-                    {onDemo && <button className="button-light demo-button" type="button" onClick={onDemo}>Continue with temporary demo</button>}
-                </form>
-            </section>
-        </main>
-    )
+              )}
+            </form>
+          </section>
+        </section>
+      </main>
+    </div>
+  );
 }
-
-export default LandingPage
