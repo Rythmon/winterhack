@@ -69,7 +69,9 @@ export function useGeo() {
   const clear = useCallback(() => update({ status: 'idle', coords: null, label: '' }), [update]);
 
   useEffect(() => {
-    if (state.status === 'idle') request();
+    if (state.status !== 'idle') return undefined;
+    const t = setTimeout(() => request(), 0);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

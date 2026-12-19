@@ -32,11 +32,9 @@ export default function DonatePage() {
     return withKm.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9));
   }, [points, geo.coords]);
 
-  // Preselect the nearest hub until the donor picks one themselves.
-  useEffect(() => {
-    if (!sorted.length || touchedHub) return;
-    setForm((f) => ({ ...f, collectionPointId: String(sorted[0].id) }));
-  }, [sorted, touchedHub]);
+  const effectiveCpId = touchedHub
+    ? form.collectionPointId
+    : (sorted[0]?.id != null ? String(sorted[0].id) : form.collectionPointId);
 
   const set = (k) => (e) => {
     if (k === 'collectionPointId') setTouchedHub(true);
@@ -48,22 +46,22 @@ export default function DonatePage() {
 
   async function submit(e) {
     e.preventDefault();
-    if (!qtyValid || !form.collectionPointId) return;
+    if (!qtyValid || !effectiveCpId) return;
     setBusy(true);
     setResult(null);
     try {
       await api.createDonation({
-        collectionPointId: form.collectionPointId,
+        collectionPointId: effectiveCpId,
         itemType: form.itemType,
         quantity: qty,
         pickupNote: form.pickupNote.trim(),
       });
-      const hub = sorted.find((p) => String(p.id) === form.collectionPointId);
+      const hub = sorted.find((p) => String(p.id) === effectiveCpId);
       setResult({
         kind: 'ok',
         text: `${qty} \u00d7 ${itemLabel(form.itemType)} logged for ${hub?.name ?? 'the hub'}. The inventory manager will confirm once it arrives.`,
       });
-      setForm((f) => ({ ...INITIAL, collectionPointId: f.collectionPointId }));
+      setForm((f) => ({ ...INITIAL, collectionPointId: effectiveCpId || f.collectionPointId }));
     } catch (err) {
       setResult({ kind: 'err', text: err?.message || 'The donation could not be saved. Try again.' });
     } finally {
@@ -95,7 +93,7 @@ export default function DonatePage() {
                 Collection point
                 {nearestId && form.collectionPointId === nearestId && <span className="tag">Nearest</span>}
               </label>
-              <select id="cp" className="select" value={form.collectionPointId} onChange={set('collectionPointId')} required>
+              <select id="cp" className="select" value={effectiveCpId} onChange={set('collectionPointId')} required>
                 {sorted.length === 0 && <option value="">Loading&hellip;</option>}
                 {sorted.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -153,7 +151,7 @@ export default function DonatePage() {
             </div>
 
             <div className="form-actions">
-              <button type="submit" className="btn btn--primary" disabled={busy || !qtyValid || !form.collectionPointId}>
+              <button type="submit" className="btn btn--primary" disabled={busy || !qtyValid || !effectiveCpId}>
                 {busy ? 'Submitting\u2026' : 'Submit donation'}
               </button>
             </div>

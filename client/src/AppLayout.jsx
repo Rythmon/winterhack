@@ -50,7 +50,10 @@ export default function AppLayout({ user, onRoleChange, onLogout, badges = {} })
     navigate(ROLE_HOME[r] ?? '/');
   };
 
-  useEffect(() => setDrawer(false), [pathname]);
+  useEffect(() => {
+    const t = setTimeout(() => setDrawer(false), 0);
+    return () => clearTimeout(t);
+  }, [pathname]);
   useEffect(() => {
     if (!drawer) return undefined;
     const onKey = (e) => e.key === 'Escape' && setDrawer(false);
