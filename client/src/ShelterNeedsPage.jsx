@@ -1,0 +1,101 @@
+import { useState } from 'react';
+import { api } from './api';
+import { Banner, Empty, Icon, ITEM_TYPES, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
+
+export default function ShelterNeedsPage() {
+  const { data: shelters, error } = useLoad(() => api.getShelters(), []);
+  const [selId, setSelId] = useState(null);
+  const [view, setView] = useState('list');
+  const [form, setForm] = useState({ itemType: 'BLANKET', needed: 50 });
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const sel = (shelters ?? []).find((s) => String(s.id) === String(selId)) ?? null;
+  const { data: needs, reload } = useLoad(() => (sel ? api.getShelterNeeds(sel.id) : []), [sel?.id]);
+
+  const needed = Number(form.needed);
+  const valid = Number.isInteger(needed) && needed >= 1 && needed <= 10000;
+
+  async function save(e) {
+    e.preventDefault();
+    if (!sel || !valid) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await api.saveShelterNeed(sel.id, { itemType: form.itemType, needed });
+      setNotice({ kind: 'ok', text: `Request saved: ${fmt(needed)} \u00d7 ${itemLabel(form.itemType)} for ${sel.name}.` });
+      reload();
+    } catch (err) {
+      setNotice({ kind: 'err', text: err?.message || 'The request could not be saved.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <PageHead eyebrow="Shelters" title="What each shelter needs" lede="Create or update a shelter's request. Volunteers see these as runs once stock is available." />
+      {error && <div style={{ marginBottom: 20 }}><Banner kind="err">{error}</Banner></div>}
+
+      <div className="master" data-view={view}>
+        <section className="panel master-list" aria-label="Shelters">
+          {!shelters ? <SkeletonRows /> : shelters.length === 0 ? <Empty title="No shelters" /> : (
+            <ul className="rows rows--select">
+              {shelters.map((s) => (
+                <li key={s.id}>
+                  <button type="button" className="select-row" aria-current={String(s.id) === String(selId)} onClick={() => { setSelId(s.id); setView('detail'); setNotice(null); }}>
+                    <span className="row-main"><span className="row-title">{s.name}</span><span className="row-sub">{s.address}</span></span>
+                    {s.urgency != null && <span className="row-end"><Urgency level={s.urgency} /></span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="panel master-detail" aria-label="Shelter requests">
+          <button type="button" className="btn btn--ghost btn--sm back-btn" onClick={() => setView('list')}><Icon name="back" size={15} /> All shelters</button>
+          {!sel ? <Empty title="Select a shelter">Choose a shelter to see and edit its requests.</Empty> : (
+            <>
+              <div className="panel-head"><div><h2 className="panel-title">{sel.name}</h2><div className="row-sub">{sel.address}</div></div></div>
+              {!needs ? <SkeletonRows count={3} /> : needs.length === 0 ? <Empty title="No requests yet">Add the first one below.</Empty> : (
+                <ul className="needs">
+                  {needs.map((n) => {
+                    const pct = n.needed ? Math.min(100, Math.round((Number(n.fulfilled) / Number(n.needed)) * 100)) : 0;
+                    return (
+                      <li key={n.id ?? n.itemType} className="need">
+                        <div className="need-top"><span className="row-title">{itemLabel(n.itemType)}</span><StatusPill status={n.status} /></div>
+                        <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${itemLabel(n.itemType)} fulfilled`}><i style={{ width: `${pct}%` }} /></div>
+                        <div className="need-nums">
+                          <span><strong className="num">{fmt(n.remainingNeed)}</strong> still needed</span>
+                          <span className="muted num">{fmt(n.fulfilled)} of {fmt(n.needed)} filled</span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              <form className="panel-body form form--inline-top" onSubmit={save} noValidate>
+                <h3 className="subhead">Create or update a request</h3>
+                {notice && <Banner kind={notice.kind} onClose={() => setNotice(null)}>{notice.text}</Banner>}
+                <div className="form-row">
+                  <div className="field">
+                    <label className="label" htmlFor="sn-item">Item type</label>
+                    <select id="sn-item" className="select" value={form.itemType} onChange={(e) => setForm((f) => ({ ...f, itemType: e.target.value }))}>
+                      {ITEM_TYPES.map((t) => <option key={t} value={t}>{itemLabel(t)}</option>)}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor="sn-needed">Needed <span className="hint">1 &ndash; 10,000</span></label>
+                    <input id="sn-needed" className="input num" type="number" inputMode="numeric" min={1} max={10000} value={form.needed} onChange={(e) => setForm((f) => ({ ...f, needed: e.target.value }))} aria-invalid={!valid} />
+                  </div>
+                </div>
+                <div className="form-actions"><button type="submit" className="btn btn--primary" disabled={busy || !valid}>{busy ? 'Saving\u2026' : 'Save request'}</button></div>
+              </form>
+            </>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
