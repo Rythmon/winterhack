@@ -1,0 +1,6 @@
+{
+  "clusterIds": ["cls-001"],
+  "cpIds": ["cp-fc-road", "cp-kothrud"],
+  "minStopDispatchQty": 5,
+  "minBatchDispatchQty": 8
+}

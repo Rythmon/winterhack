@@ -1,0 +1,11 @@
+{
+  "action": "ASSIGN_SHELTER",
+  "shelterId": "sh-swargate",
+  "name": "Swargate Night Shelter",
+  "lat": 18.5018,
+  "lng": 73.8636,
+  "urgency": 2,
+  "clusterRadiusKm": 5.0,
+  "maxSheltersPerCluster": 8,
+  "dryRun": false
+}

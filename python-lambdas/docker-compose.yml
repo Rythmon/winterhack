@@ -1,0 +1,60 @@
+services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:latest
+    command: "-jar DynamoDBLocal.jar -sharedDb -inMemory"
+    ports:
+      - "8000:8000"
+
+  optimizer-lambda:
+    build:
+      context: .
+      dockerfile: Dockerfile.lambda
+    command: ["lambdas.optimizer_lambda.handler.lambda_handler"]
+    depends_on:
+      - dynamodb-local
+    ports:
+      - "9001:8080"
+    environment:
+      DYNAMODB_ENDPOINT_URL: "http://dynamodb-local:8000"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
+      AWS_DEFAULT_REGION: "ap-south-1"
+      SMALL_RATE_PER_KM: "15"
+      BIG_RATE_PER_KM: "25"
+      ROAD_TORTUOSITY_FACTOR: "1.15"
+
+  cluster-assigner-lambda:
+    build:
+      context: .
+      dockerfile: Dockerfile.lambda
+    command: ["lambdas.cluster_assigner_lambda.handler.lambda_handler"]
+    depends_on:
+      - dynamodb-local
+    ports:
+      - "9002:8080"
+    environment:
+      DYNAMODB_ENDPOINT_URL: "http://dynamodb-local:8000"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
+      AWS_DEFAULT_REGION: "ap-south-1"
+      CLUSTER_RADIUS_KM: "5.0"
+      MAX_SHELTERS_PER_CLUSTER: "8"
+      GRAPHHOPPER_BASE_URL: ""
+      GRAPHHOPPER_PROFILE: "car"
+
+  backorder-sweeper-lambda:
+    build:
+      context: .
+      dockerfile: Dockerfile.lambda
+    command: ["lambdas.backorder_sweeper_lambda.handler.lambda_handler"]
+    depends_on:
+      - dynamodb-local
+    ports:
+      - "9003:8080"
+    environment:
+      DYNAMODB_ENDPOINT_URL: "http://dynamodb-local:8000"
+      AWS_ACCESS_KEY_ID: "local"
+      AWS_SECRET_ACCESS_KEY: "local"
+      AWS_DEFAULT_REGION: "ap-south-1"
+      HOLD_TTL_SECONDS: "86400"
+      PRE_EXPIRY_ALERT_WINDOW_SEC: "7200"

@@ -1,0 +1,18 @@
+{
+  "Records": [
+    {
+      "eventID": "evt-001",
+      "eventName": "INSERT",
+      "eventSource": "aws:dynamodb",
+      "dynamodb": {
+        "NewImage": {
+          "shelterId": { "S": "sh-shivajinagar" },
+          "name": { "S": "Shivajinagar Shelter" },
+          "lat": { "N": "18.5308" },
+          "lng": { "N": "73.8475" },
+          "urgency": { "N": "5" }
+        }
+      }
+    }
+  ]
+}

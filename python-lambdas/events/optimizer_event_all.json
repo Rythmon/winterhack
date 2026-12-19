@@ -1,0 +1,12 @@
+{
+  "clusterIds": null,
+  "cpIds": null,
+  "minStopDispatchQty": 5,
+  "minBatchDispatchQty": 8,
+  "urgentBypassLevel": 3,
+  "hubBufferRatio": 0.2,
+  "hubBufferMinUnits": 5,
+  "depletionPenaltyPerUnit": 8.0,
+  "roadTortuosityFactor": 1.15,
+  "applyUrgencyPolicyCaps": true
+}
