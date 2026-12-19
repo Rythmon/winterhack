@@ -6,7 +6,6 @@ import com.blanketrun.model.ShelterRequest;
 import com.blanketrun.model.Stock;
 import com.blanketrun.repository.ShelterRequestRepository;
 import com.blanketrun.repository.StockRepository;
-import com.blanketrun.util.Timestamps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -14,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -33,7 +33,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -67,7 +66,7 @@ class ClaimLifecycleIntegrationTest {
                 .build());
     }
 
-    // 1. Happy path: donate -> match -> claim -> pickup -> deliver (invariants checked at every step)
+    // 1. Happy path: donate -> match -> request -> approve -> pickup -> deliver (invariants checked at every step)
     @Test
     void happyPath_checksInvariantsAtEveryStep() throws Exception {
         String cpId = "cp-" + UUID.randomUUID();
@@ -83,12 +82,25 @@ class ClaimLifecycleIntegrationTest {
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 0, 10, 10, "OPEN");
 
-        // Claim 10
-        JsonNode claimed = createClaim(volunteer, UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 10, reqVersion)
+        // Request 10 -> REQUESTED (stock and need not yet reserved)
+        JsonNode requested = createClaim(volunteer, UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 10, reqVersion)
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.REQUESTED.name()))
+                .andReturnJson();
+        String claimId = requested.get("claimId").asText();
+
+        assertStockInvariants(cpId, ITEM_TYPE, 10, 0, 0, 10);
+        assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 0, 10, 10, "OPEN");
+
+        // Approve -> CLAIMED (reserves stock and shelter need, resets expiresAt)
+        long originalExpiresAt = requested.get("expiresAt").asLong();
+        JsonNode claimed = approveClaim(claimId, "coord-1")
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(ClaimStatus.CLAIMED.name()))
                 .andReturnJson();
-        String claimId = claimed.get("claimId").asText();
+        assertThat(claimed.get("expiresAt").asLong())
+                .isGreaterThanOrEqualTo(originalExpiresAt)
+                .isLessThanOrEqualTo(Instant.now().plus(Duration.ofMinutes(30)).getEpochSecond() + 5);
 
         assertStockInvariants(cpId, ITEM_TYPE, 0, 10, 0, 10);
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 10, 0, 10, "OPEN");
@@ -126,7 +138,6 @@ class ClaimLifecycleIntegrationTest {
         mvc.perform(get("/claims/{id}", UUID.randomUUID()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
-
     }
 
     // 2. Out of stock -> 409 OUT_OF_STOCK
@@ -155,10 +166,7 @@ class ClaimLifecycleIntegrationTest {
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 5);
 
         // Fulfill the need completely so status flips to FULFILLED
-        JsonNode claim = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 5, reqVersion)
-                .andExpect(status().isCreated())
-                .andReturnJson();
-        String claimId = claim.get("claimId").asText();
+        String claimId = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 5, reqVersion);
         mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", "vol-1")).andExpect(status().isOk());
         mvc.perform(post("/claims/{id}/deliver", claimId).header("X-Actor-Id", "vol-1")).andExpect(status().isOk());
 
@@ -168,7 +176,7 @@ class ClaimLifecycleIntegrationTest {
                 .andExpect(jsonPath("$.code").value("NEED_CLOSED"));
     }
 
-    // 4. Claim twice with the same Idempotency-Key -> 200 with same claimId, no double deduction
+    // 4. Claim twice with the same Idempotency-Key -> 200 with same claimId, no double reservation after approve
     @Test
     void claim_twiceWithSameKey_returns200AndSameClaimId() throws Exception {
         String cpId = "cp-" + UUID.randomUUID();
@@ -188,6 +196,7 @@ class ClaimLifecycleIntegrationTest {
                 .andReturnJson();
 
         assertThat(second.get("claimId").asText()).isEqualTo(first.get("claimId").asText());
+        approveClaim(first.get("claimId").asText(), "coord-1").andExpect(status().isOk());
         assertStockInvariants(cpId, ITEM_TYPE, 6, 4, 0, 10);
     }
 
@@ -226,10 +235,7 @@ class ClaimLifecycleIntegrationTest {
         donate(cpId, ITEM_TYPE, 10, "coord-1");
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
 
-        JsonNode claim = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion)
-                .andExpect(status().isCreated())
-                .andReturnJson();
-        String claimId = claim.get("claimId").asText();
+        String claimId = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
         // Backdate expiresAt in DynamoDB by 5 minutes
         long pastEpoch = Instant.now().minusSeconds(300).getEpochSecond();
@@ -255,16 +261,13 @@ class ClaimLifecycleIntegrationTest {
         donate(cpId, ITEM_TYPE, 10, "coord-1");
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
 
-        JsonNode claim = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion)
-                .andExpect(status().isCreated())
-                .andReturnJson();
+        String claimId = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
-        mvc.perform(post("/claims/{id}/deliver", claim.get("claimId").asText()).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/deliver", claimId).header("X-Actor-Id", "vol-1"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_TRANSITION"));
     }
 
-    // 8. Cancel after pickup -> rejected with 409 INVALID_TRANSITION
     // 8. Cancel after pickup -> 200 CANCELLED (returned to hub), releases stock & need; cancel after deliver -> 409
     @Test
     void cancel_afterPickup_releasesStockAndNeed_andCancelAfterDeliverRejected() throws Exception {
@@ -276,10 +279,7 @@ class ClaimLifecycleIntegrationTest {
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
 
         // Pickup then cancel -> 200, stock and need restored
-        JsonNode claim1 = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion)
-                .andExpect(status().isCreated())
-                .andReturnJson();
-        String claimId1 = claim1.get("claimId").asText();
+        String claimId1 = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion);
 
         mvc.perform(post("/claims/{id}/pickup", claimId1).header("X-Actor-Id", "vol-1"))
                 .andExpect(status().isOk());
@@ -292,10 +292,7 @@ class ClaimLifecycleIntegrationTest {
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 0, 10, 10, "OPEN");
 
         // Pickup + deliver then cancel -> 409 INVALID_TRANSITION
-        JsonNode claim2 = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion)
-                .andExpect(status().isCreated())
-                .andReturnJson();
-        String claimId2 = claim2.get("claimId").asText();
+        String claimId2 = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
         mvc.perform(post("/claims/{id}/pickup", claimId2).header("X-Actor-Id", "vol-1"))
                 .andExpect(status().isOk());
@@ -305,6 +302,43 @@ class ClaimLifecycleIntegrationTest {
         mvc.perform(post("/claims/{id}/cancel", claimId2).header("X-Actor-Id", "vol-1"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_TRANSITION"));
+    }
+
+    // 8b. Cancel REQUESTED claim does not release stock; decline REQUESTED claim leaves stock untouched
+    @Test
+    void cancelAndDecline_requestedClaim_doNotReleaseStock() throws Exception {
+        String cpId = "cp-" + UUID.randomUUID();
+        String shelterId = "shelter-" + UUID.randomUUID();
+        seedFixtures(cpId, shelterId);
+
+        donate(cpId, ITEM_TYPE, 10, "coord-1");
+        long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
+
+        JsonNode req1 = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.REQUESTED.name()))
+                .andReturnJson();
+        String claimId1 = req1.get("claimId").asText();
+
+        mvc.perform(post("/claims/{id}/cancel", claimId1).header("X-Actor-Id", "vol-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.CANCELLED.name()));
+
+        assertStockInvariants(cpId, ITEM_TYPE, 10, 0, 0, 10);
+        assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 0, 10, 10, "OPEN");
+
+        JsonNode req2 = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 3, reqVersion)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.REQUESTED.name()))
+                .andReturnJson();
+        String claimId2 = req2.get("claimId").asText();
+
+        mvc.perform(post("/claims/{id}/decline", claimId2).header("X-Actor-Id", "coord-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.DECLINED.name()));
+
+        assertStockInvariants(cpId, ITEM_TYPE, 10, 0, 0, 10);
+        assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 0, 10, 10, "OPEN");
     }
 
     // 9. Another user's claim -> 403 FORBIDDEN
@@ -317,10 +351,7 @@ class ClaimLifecycleIntegrationTest {
         donate(cpId, ITEM_TYPE, 10, "coord-1");
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
 
-        JsonNode claim = createClaim("vol-owner", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion)
-                .andExpect(status().isCreated())
-                .andReturnJson();
-        String claimId = claim.get("claimId").asText();
+        String claimId = createAndApproveClaim("vol-owner", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
         mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", "vol-intruder"))
                 .andExpect(status().isForbidden())
@@ -341,13 +372,8 @@ class ClaimLifecycleIntegrationTest {
         donate(cpId, ITEM_TYPE, 10, "coord-1");
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
 
-        createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion)
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.quantity").value(4));
-
-        createClaim("vol-2", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 3, reqVersion)
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.quantity").value(3));
+        createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion);
+        createAndApproveClaim("vol-2", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 3, reqVersion);
 
         assertStockInvariants(cpId, ITEM_TYPE, 3, 7, 0, 10);
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 7, 3, 10, "OPEN");
@@ -448,13 +474,24 @@ class ClaimLifecycleIntegrationTest {
     // --- Helpers ---
 
     private void donate(String cpId, String itemType, int qty, String actorId) throws Exception {
-        String body = mapper.writeValueAsString(Map.of("itemType", itemType, "qty", qty));
-        mvc.perform(post("/collection-points/{cpId}/donations", cpId)
+        String submitBody = mvc.perform(post("/collection-points/{cpId}/donations", cpId)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Id", actorId)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body))
-                .andExpect(status().isCreated());
+                        .content(mapper.writeValueAsString(Map.of(
+                                "itemType", itemType,
+                                "qty", qty))))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String donationId = mapper.readTree(submitBody).get("donationId").asText();
+
+        mvc.perform(post("/donations/{donationId}/confirm", donationId)
+                        .header("X-Actor-Id", actorId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RECEIVED"));
     }
 
     private long upsertNeed(String shelterId, String itemType, int needed) throws Exception {
@@ -484,6 +521,25 @@ class ClaimLifecycleIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
         return new ClaimResultActions(actions, mapper);
+    }
+
+    private ClaimResultActions approveClaim(String claimId, String coordinatorId) throws Exception {
+        var actions = mvc.perform(post("/claims/{id}/approve", claimId)
+                .header("X-Actor-Id", coordinatorId));
+        return new ClaimResultActions(actions, mapper);
+    }
+
+    private String createAndApproveClaim(
+            String volunteerId, UUID idemKey, String cpId, String itemType,
+            String shelterId, int qty, long reqVersion) throws Exception {
+        JsonNode created = createClaim(volunteerId, idemKey, cpId, itemType, shelterId, qty, reqVersion)
+                .andExpect(status().isCreated())
+                .andReturnJson();
+        String claimId = created.get("claimId").asText();
+        approveClaim(claimId, "coord-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.CLAIMED.name()));
+        return claimId;
     }
 
     private void assertStockInvariants(

@@ -11,16 +11,21 @@ public final class ClaimStateMachine {
 
     private static final Map<ClaimStatus, Set<ClaimStatus>> ALLOWED = new EnumMap<>(ClaimStatus.class);
 
-    static {
+    static {ALLOWED.put(ClaimStatus.REQUESTED, EnumSet.of(
+            ClaimStatus.CLAIMED,
+            ClaimStatus.DECLINED,
+            ClaimStatus.CANCELLED));
         ALLOWED.put(ClaimStatus.CLAIMED, EnumSet.of(
                 ClaimStatus.PICKED_UP,
                 ClaimStatus.CANCELLED,
                 ClaimStatus.EXPIRED));
         ALLOWED.put(ClaimStatus.PICKED_UP, EnumSet.of(
-                ClaimStatus.DELIVERED));
-        ALLOWED.put(ClaimStatus.PICKED_UP, EnumSet.of(
                 ClaimStatus.DELIVERED,
                 ClaimStatus.CANCELLED));
+        ALLOWED.put(ClaimStatus.DELIVERED, EnumSet.noneOf(ClaimStatus.class));
+        ALLOWED.put(ClaimStatus.CANCELLED, EnumSet.noneOf(ClaimStatus.class));
+        ALLOWED.put(ClaimStatus.DECLINED, EnumSet.noneOf(ClaimStatus.class));
+        ALLOWED.put(ClaimStatus.EXPIRED, EnumSet.noneOf(ClaimStatus.class));
     }
 
     private ClaimStateMachine() {
@@ -31,6 +36,9 @@ public final class ClaimStateMachine {
             return false;
         }
         return ALLOWED.getOrDefault(from, Set.of()).contains(to);
+    }
+    public static boolean isTerminal(ClaimStatus status) {
+        return status != null && ALLOWED.getOrDefault(status, EnumSet.noneOf(ClaimStatus.class)).isEmpty();
     }
 
     public static void assertCanTransition(ClaimStatus from, ClaimStatus to) {

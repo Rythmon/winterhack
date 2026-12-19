@@ -12,8 +12,10 @@ import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
+import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.ConditionCheck;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.Put;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
@@ -22,6 +24,7 @@ import software.amazon.awssdk.services.dynamodb.model.Update;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -63,7 +66,6 @@ public class ClaimRepository {
         this.shelterItemIndex = claimTable.index("shelter-item-index");
     }
 
-
     public Optional<Claim> findById(String claimId) {
         Claim item = claimTable.getItem(Key.builder().partitionValue(claimId).build());
         return Optional.ofNullable(item);
@@ -81,6 +83,24 @@ public class ClaimRepository {
                 Key.builder().partitionValue(volunteerId).build());
         return volunteerIndex.query(cond).stream()
                 .flatMap(page -> page.items().stream())
+                .toList();
+    }
+
+    public List<Claim> findByStatus(ClaimStatus status) {
+        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                .queryConditional(QueryConditional.keyEqualTo(
+                        Key.builder().partitionValue(status.name()).build()))
+                .scanIndexForward(true) // earliest expiresAt first
+                .build();
+
+        return statusExpiresIndex.query(req).stream()
+                .flatMap(page -> page.items().stream())
+                .toList();
+    }
+
+    public List<Claim> findAll() {
+        return claimTable.scan().items().stream()
+                .sorted(Comparator.comparing(Claim::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
@@ -103,7 +123,10 @@ public class ClaimRepository {
                 .toList();
     }
 
-
+    /**
+     * Request time: writes idempotency + REQUESTED claim while checking stock availability
+     * and open shelter need without reserving stock or mutating inTransit/remainingNeed.
+     */
     public void createClaim(
             String scopedKey,
             String requestHash,
@@ -128,6 +151,86 @@ public class ClaimRepository {
                         .conditionExpression("attribute_not_exists(scopedKey) OR #ttl <= :nowEpoch")
                         .expressionAttributeNames(Map.of("#ttl", "ttl"))
                         .expressionAttributeValues(Map.of(":nowEpoch", n(nowEpoch)))
+                        .build())
+                .build();
+
+        TransactWriteItem stockCheck = TransactWriteItem.builder()
+                .conditionCheck(ConditionCheck.builder()
+                        .tableName(tableNames.stock())
+                        .key(Map.of(
+                                "cpId", s(claim.getCpId()),
+                                "itemType", s(claim.getItemType())))
+                        .conditionExpression("attribute_exists(cpId) AND available >= :qty")
+                        .expressionAttributeValues(Map.of(":qty", n(claim.getQty())))
+                        .build())
+                .build();
+
+        TransactWriteItem shelterRequestCheck = TransactWriteItem.builder()
+                .conditionCheck(ConditionCheck.builder()
+                        .tableName(tableNames.shelterRequests())
+                        .key(Map.of(
+                                "shelterId", s(claim.getShelterId()),
+                                "itemType", s(claim.getItemType())))
+                        .conditionExpression("attribute_exists(shelterId) AND #status = :open AND remainingNeed >= :qty")
+                        .expressionAttributeNames(Map.of("#status", "status"))
+                        .expressionAttributeValues(Map.of(
+                                ":open", s("OPEN"),
+                                ":qty", n(claim.getQty())))
+                        .build())
+                .build();
+
+        TransactWriteItem claimPut = TransactWriteItem.builder()
+                .put(Put.builder()
+                        .tableName(tableNames.claims())
+                        .conditionExpression("attribute_not_exists(claimId)")
+                        .item(Map.ofEntries(
+                                Map.entry("claimId", s(claim.getClaimId())),
+                                Map.entry("cpId", s(claim.getCpId())),
+                                Map.entry("itemType", s(claim.getItemType())),
+                                Map.entry("shelterId", s(claim.getShelterId())),
+                                Map.entry("shelterItemKey", s(claim.getShelterItemKey())),
+                                Map.entry("qty", n(claim.getQty())),
+                                Map.entry("status", s(ClaimStatus.REQUESTED.name())),
+                                Map.entry("requestVersion", n(claim.getRequestVersion())),
+                                Map.entry("version", n(claim.getVersion())),
+                                Map.entry("volunteerId", s(claim.getVolunteerId())),
+                                Map.entry("createdAt", s(claim.getCreatedAt())),
+                                Map.entry("updatedAt", s(claim.getUpdatedAt())),
+                                Map.entry("expiresAt", n(claim.getExpiresAt()))
+                        ))
+                        .build())
+                .build();
+
+        txExecutor.execute(TransactWriteItemsRequest.builder()
+                .transactItems(List.of(
+                        idempotencyPut,
+                        stockCheck,
+                        shelterRequestCheck,
+                        claimPut))
+                .build());
+    }
+
+    /**
+     * Approval: reserves stock, updates shelter request inTransit/remainingNeed,
+     * transitions REQUESTED -> CLAIMED, resets expiresAt, and writes CLAIMED ledger entry.
+     */
+    public void approveClaim(Claim claim, String actorId, Instant now, Instant newExpiresAt) {
+        String nowIso = Timestamps.format(now);
+        long expiresEpoch = newExpiresAt.getEpochSecond();
+
+        TransactWriteItem claimUpdate = TransactWriteItem.builder()
+                .update(Update.builder()
+                        .tableName(tableNames.claims())
+                        .key(Map.of("claimId", s(claim.getClaimId())))
+                        .updateExpression("SET #status = :claimed, updatedAt = :now, expiresAt = :expiresAt, #v = #v + :one")
+                        .conditionExpression("attribute_exists(claimId) AND #status = :requested")
+                        .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
+                        .expressionAttributeValues(Map.of(
+                                ":claimed", s(ClaimStatus.CLAIMED.name()),
+                                ":requested", s(ClaimStatus.REQUESTED.name()),
+                                ":now", s(nowIso),
+                                ":expiresAt", n(expiresEpoch),
+                                ":one", n(1)))
                         .build())
                 .build();
 
@@ -161,28 +264,6 @@ public class ClaimRepository {
                         .build())
                 .build();
 
-        TransactWriteItem claimPut = TransactWriteItem.builder()
-                .put(Put.builder()
-                        .tableName(tableNames.claims())
-                        .conditionExpression("attribute_not_exists(claimId)")
-                        .item(Map.ofEntries(
-                                Map.entry("claimId", s(claim.getClaimId())),
-                                Map.entry("cpId", s(claim.getCpId())),
-                                Map.entry("itemType", s(claim.getItemType())),
-                                Map.entry("shelterId", s(claim.getShelterId())),
-                                Map.entry("shelterItemKey", s(claim.getShelterItemKey())),
-                                Map.entry("qty", n(claim.getQty())),
-                                Map.entry("status", s(claim.getStatus().name())),
-                                Map.entry("requestVersion", n(claim.getRequestVersion())),
-                                Map.entry("version", n(claim.getVersion())),
-                                Map.entry("volunteerId", s(claim.getVolunteerId())),
-                                Map.entry("createdAt", s(claim.getCreatedAt())),
-                                Map.entry("updatedAt", s(claim.getUpdatedAt())),
-                                Map.entry("expiresAt", n(claim.getExpiresAt()))
-                        ))
-                        .build())
-                .build();
-
         TransactWriteItem ledgerPut = StockLedgerItems.putItem(
                 tableNames.stockLedger(),
                 claim.getCpId(),
@@ -194,15 +275,57 @@ public class ClaimRepository {
                 now);
 
         txExecutor.execute(TransactWriteItemsRequest.builder()
-                .transactItems(List.of(
-                        idempotencyPut,
-                        stockUpdate,
-                        shelterRequestUpdate,
-                        claimPut,
-                        ledgerPut))
+                .transactItems(List.of(claimUpdate, stockUpdate, shelterRequestUpdate, ledgerPut))
                 .build());
     }
 
+    public void declineClaim(Claim claim, String actorId, Instant now) {
+        String nowIso = Timestamps.format(now);
+
+        TransactWriteItem claimUpdate = TransactWriteItem.builder()
+                .update(Update.builder()
+                        .tableName(tableNames.claims())
+                        .key(Map.of("claimId", s(claim.getClaimId())))
+                        .updateExpression("SET #status = :declined, updatedAt = :now, updatedBy = :actor, #v = #v + :one")
+                        .conditionExpression("attribute_exists(claimId) AND #status = :requested")
+                        .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
+                        .expressionAttributeValues(Map.of(
+                                ":declined", s(ClaimStatus.DECLINED.name()),
+                                ":requested", s(ClaimStatus.REQUESTED.name()),
+                                ":now", s(nowIso),
+                                ":actor", s(actorId),
+                                ":one", n(1)))
+                        .build())
+                .build();
+
+        txExecutor.execute(TransactWriteItemsRequest.builder()
+                .transactItems(List.of(claimUpdate))
+                .build());
+    }
+
+    public void cancelRequestedClaim(Claim claim, String actorId, Instant now) {
+        String nowIso = Timestamps.format(now);
+
+        TransactWriteItem claimUpdate = TransactWriteItem.builder()
+                .update(Update.builder()
+                        .tableName(tableNames.claims())
+                        .key(Map.of("claimId", s(claim.getClaimId())))
+                        .updateExpression("SET #status = :cancelled, updatedAt = :now, #v = #v + :one")
+                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status = :requested")
+                        .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
+                        .expressionAttributeValues(Map.of(
+                                ":cancelled", s(ClaimStatus.CANCELLED.name()),
+                                ":requested", s(ClaimStatus.REQUESTED.name()),
+                                ":actor", s(actorId),
+                                ":now", s(nowIso),
+                                ":one", n(1)))
+                        .build())
+                .build();
+
+        txExecutor.execute(TransactWriteItemsRequest.builder()
+                .transactItems(List.of(claimUpdate))
+                .build());
+    }
 
     public void pickupClaim(Claim claim, String actorId, Instant now) {
         String nowIso = Timestamps.format(now);
@@ -238,7 +361,6 @@ public class ClaimRepository {
                 .transactItems(List.of(claimUpdate, ledgerPut))
                 .build());
     }
-
 
     public void deliverClaim(Claim claim, String actorId, Instant now) {
         String nowIso = Timestamps.format(now);
@@ -295,7 +417,6 @@ public class ClaimRepository {
                 .build());
     }
 
-
     public void tryMarkRequestFulfilled(String shelterId, String itemType) {
         try {
             dynamoDbClient.updateItem(UpdateItemRequest.builder()
@@ -312,7 +433,6 @@ public class ClaimRepository {
         } catch (ConditionalCheckFailedException ignored) {
         }
     }
-
 
     public void cancelClaim(Claim claim, String actorId, Instant now) {
         String nowIso = Timestamps.format(now);
@@ -333,6 +453,56 @@ public class ClaimRepository {
                                 ":one", n(1)))
                         .build())
                 .build();
+
+        txExecutor.execute(buildReleaseTransaction(claim, claimUpdate, actorId, now));
+    }
+
+    /**
+     * Reuses the release transaction for EXPIRED claims when expiring lazily.
+     */
+    public void expireClaim(Claim claim, String actorId, Instant now) {
+        String nowIso = Timestamps.format(now);
+
+        TransactWriteItem claimUpdate = TransactWriteItem.builder()
+                .update(Update.builder()
+                        .tableName(tableNames.claims())
+                        .key(Map.of("claimId", s(claim.getClaimId())))
+                        .updateExpression("SET #status = :expired, updatedAt = :now, #v = #v + :one")
+                        .conditionExpression("attribute_exists(claimId) AND #status = :claimed AND expiresAt <= :nowEpoch")
+                        .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
+                        .expressionAttributeValues(Map.of(
+                                ":expired", s(ClaimStatus.EXPIRED.name()),
+                                ":claimed", s(ClaimStatus.CLAIMED.name()),
+                                ":now", s(nowIso),
+                                ":nowEpoch", n(now.getEpochSecond()),
+                                ":one", n(1)))
+                        .build())
+                .build();
+
+        txExecutor.execute(buildReleaseTransaction(claim, claimUpdate, actorId, now));
+    }
+
+    /**
+     * When the sweeper is deployed, do only the ShelterRequests reconciliation.
+     */
+    public void reconcileShelterRequestOnExpiry(Claim claim) {
+        try {
+            dynamoDbClient.updateItem(UpdateItemRequest.builder()
+                    .tableName(tableNames.shelterRequests())
+                    .key(Map.of("shelterId", s(claim.getShelterId()), "itemType", s(claim.getItemType())))
+                    .updateExpression("SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty")
+                    .conditionExpression("attribute_exists(shelterId) AND inTransit >= :qty")
+                    .expressionAttributeValues(Map.of(":qty", n(claim.getQty())))
+                    .build());
+        } catch (ConditionalCheckFailedException ignored) {
+        }
+    }
+
+    private TransactWriteItemsRequest buildReleaseTransaction(
+            Claim claim,
+            TransactWriteItem claimUpdate,
+            String actorId,
+            Instant now) {
 
         TransactWriteItem stockUpdate = TransactWriteItem.builder()
                 .update(Update.builder()
@@ -365,9 +535,9 @@ public class ClaimRepository {
                 claim.getClaimId(),
                 now);
 
-        txExecutor.execute(TransactWriteItemsRequest.builder()
+        return TransactWriteItemsRequest.builder()
                 .transactItems(List.of(claimUpdate, stockUpdate, requestUpdate, ledgerPut))
-                .build());
+                .build();
     }
 
     private static AttributeValue s(String val) {

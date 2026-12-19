@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
-import { fmtKm, kmFrom, useGeo } from './geo.js';
+import { coordsOf, fmtKm, kmFrom, useGeo } from './geo.js';
 import LocationBar from './LocationBar.jsx';
-import { Banner, ITEM_TYPES, PageHead, itemLabel } from './ui.jsx';
+import { Banner, Empty, ITEM_TYPES, PageHead, fmt, itemLabel } from './ui.jsx';
 
 const MAX_NOTE = 200;
 const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', exactAddress: '', photo: '' };
@@ -10,6 +10,7 @@ const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, picku
 export default function DonatePage() {
   const geo = useGeo();
   const [points, setPoints] = useState([]);
+  const [nearbyReqs, setNearbyReqs] = useState([]);
   const [form, setForm] = useState(INITIAL);
   const [touchedHub, setTouchedHub] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -37,6 +38,25 @@ export default function DonatePage() {
   const effectiveCpId = touchedHub
     ? form.collectionPointId
     : (sorted[0]?.id != null ? String(sorted[0].id) : form.collectionPointId);
+
+  const selectedHub = useMemo(
+    () => sorted.find((p) => String(p.id) === effectiveCpId) ?? sorted[0] ?? null,
+    [sorted, effectiveCpId],
+  );
+  const origin = geo.coords ?? coordsOf(selectedHub);
+
+  const loadNearbyRequests = useCallback(() => {
+    return api
+      .getNearbyDonationRequests({ lat: origin?.latitude, lng: origin?.longitude })
+      .then((list) => setNearbyReqs(list))
+      .catch(() => {});
+  }, [origin?.latitude, origin?.longitude]);
+
+  useEffect(() => {
+    loadNearbyRequests();
+  }, [loadNearbyRequests]);
+
+  const linkedReq = nearbyReqs.find((r) => r.id === form.requestId) ?? null;
 
   const set = (k) => (e) => {
     if (k === 'collectionPointId') setTouchedHub(true);
@@ -116,6 +136,11 @@ export default function DonatePage() {
             {result && (
               <Banner kind={result.kind} onClose={() => setResult(null)}>
                 {result.text}
+              </Banner>
+            )}
+            {linkedReq && (
+              <Banner kind="ok" onClose={() => setForm((f) => ({ ...f, requestId: '' }))}>
+                Linked to volunteer request in <strong>{linkedReq.locality}</strong> ({itemLabel(linkedReq.itemType)}).
               </Banner>
             )}
 
@@ -242,6 +267,64 @@ export default function DonatePage() {
           </div>
         </aside>
       </div>
+
+      <section className="panel" style={{ marginTop: 24 }} aria-label="Requests near you">
+        <div className="panel-head">
+          <h2 className="panel-title">Requests near you</h2>
+          <span className="panel-meta num">{nearbyReqs.length} approved</span>
+        </div>
+        {nearbyReqs.length === 0 ? (
+          <Empty title="No nearby requests right now">Approved volunteer requests in your area will appear here.</Empty>
+        ) : (
+          <ul className="needs">
+            {nearbyReqs.map((r) => {
+              const donated = Number(r.donated || 0);
+              const quantity = Number(r.quantity || 1);
+              const remaining = Math.max(0, quantity - donated);
+              const pct = Math.min(100, Math.round((donated / quantity) * 100));
+              const prefillQty = Math.min(10000, Math.max(1, remaining || 1));
+              return (
+                <li key={r.id} className="need">
+                  <div className="need-top">
+                    <div>
+                      <div className="row-title">
+                        {r.locality} &middot; {itemLabel(r.itemType)}
+                      </div>
+                      <div className="row-sub">
+                        {r.distanceKm != null ? `${fmtKm(r.distanceKm)} km away \u00b7 ` : ''}
+                        <span className="num">{fmt(remaining)}</span> remaining
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--primary"
+                      onClick={() => {
+                        setForm((f) => ({
+                          ...f,
+                          itemType: r.itemType,
+                          quantity: prefillQty,
+                          requestId: r.id,
+                        }));
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      Donate to this request
+                    </button>
+                  </div>
+                  <div className="need-nums num">
+                    <span>{fmt(donated)} donated</span>
+                    <span className="muted">{fmt(quantity)} requested ({pct}%)</span>
+                  </div>
+                  <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                  {r.note && <div className="note">{r.note}</div>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
     </>
   );
 }

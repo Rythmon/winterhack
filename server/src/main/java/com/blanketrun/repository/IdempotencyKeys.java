@@ -45,4 +45,18 @@ public final class IdempotencyKeys {
             throw new IllegalStateException("SHA-256 not available", e);
         }
     }
+    public static String donationRequestHash(String cpId, ItemType itemType, int qty, String requestId) {
+        String normReqId = (requestId == null || requestId.isBlank()) ? "" : requestId.trim();
+        String canonical = Objects.requireNonNull(cpId)
+                + "|" + Objects.requireNonNull(itemType)
+                + "|" + qty
+                + "|" + normReqId;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
 }

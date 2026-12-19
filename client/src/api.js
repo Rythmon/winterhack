@@ -82,6 +82,10 @@ const readStore = (key, fallback = []) => {
   }
 };
 const writeStore = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const seedOnce = (key, fallback) => {
+  if (localStorage.getItem(key) === null) writeStore(key, fallback);
+  return readStore(key, fallback);
+};
 const isDemo = () => localStorage.getItem('blanket-run-demo') === 'true';
 
 async function actorId() {
@@ -225,7 +229,7 @@ export const api = {
     const entry = {
       id: `don-${Date.now()}`,
       itemType,
-      quantity: Number(quantity),
+      quantity: qty,
       pickupNote: pickupNote || '',
       latitude: latitude ?? null,
       longitude: longitude ?? null,
@@ -235,10 +239,68 @@ export const api = {
       collectionPoint: cp,
       donor: { name: 'Current Donor' },
     };
-    writeStore('br-my-donations', [entry, ...readStore('br-my-donations')]);
+    writeStore('br-my-donations', [entry, ...seedOnce('br-my-donations', [])]);
+    if (requestId) {
+      const updated = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => {
+        if (r.id !== requestId) return r;
+        const donated = Number(r.donated || 0) + qty;
+        return {
+          ...r,
+          donated,
+          status: donated >= Number(r.quantity) ? 'FULFILLED' : r.status,
+        };
+      });
+      writeStore('br-donation-requests', updated);
+    }
     return res;
   },
-  getMyDonations: async () => readStore('br-my-donations'),
+  getMyDonations: async () => seedOnce('br-my-donations', []),
+
+  // Volunteer-raised donation requests
+  createDonationRequest: async ({ locality, itemType, quantity, note, latitude, longitude }) => {
+    const qty = Number(quantity);
+    if (!locality || !String(locality).trim()) throw new Error('Locality is required.');
+    if (!Number.isInteger(qty) || qty < 1 || qty > 10000) throw new Error('Quantity must be between 1 and 10,000.');
+    if (note && String(note).length > 200) throw new Error('Note must be 200 characters or fewer.');
+    const entry = {
+      id: `vdr-${Date.now()}`,
+      itemType,
+      quantity: qty,
+      donated: 0,
+      status: 'PENDING',
+      locality: String(locality).trim(),
+      note: note ? String(note).trim() : '',
+      createdAt: new Date().toISOString(),
+      volunteer: { name: 'Demo Volunteer' },
+      latitude: latitude ?? null,
+      longitude: longitude ?? null,
+    };
+    writeStore('br-donation-requests', [entry, ...seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS)]);
+    return entry;
+  },
+  getMyDonationRequests: async () => seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS),
+  getNearbyDonationRequests: async ({ lat, lng, radiusKm } = {}) => {
+    const approved = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'APPROVED');
+    return approved
+      .map((r) => {
+        const distanceKm =
+          lat != null && lng != null && r.latitude != null && r.longitude != null
+            ? haversineKm({ latitude: lat, longitude: lng }, { latitude: r.latitude, longitude: r.longitude })
+            : null;
+        return { ...r, distanceKm };
+      })
+      .filter((r) => radiusKm == null || r.distanceKm == null || r.distanceKm <= radiusKm)
+      .sort((a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9));
+  },
+  getDonationRequestsInbox: async () => seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'PENDING'),
+  decideDonationRequest: async (id, decision) => {
+    const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
+    writeStore(
+      'br-donation-requests',
+      seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => (r.id === id ? { ...r, status: nextStatus } : r)),
+    );
+    return { ok: true, status: nextStatus };
+  },
 
   // Volunteer
   getMatches: async ({ lat, lng, radiusKm } = {}) => {
@@ -375,8 +437,8 @@ export const api = {
       collectionPoint: match.collectionPoint,
       shelter: match.shelter,
     };
-    writeStore('br-my-runs', [run, ...readStore('br-my-runs')]);
-    writeStore('br-run-requests', [run, ...readStore('br-run-requests')]);
+    writeStore('br-my-runs', [run, ...seedOnce('br-my-runs', INITIAL_RUN_REQUESTS)]);
+    writeStore('br-run-requests', [run, ...seedOnce('br-run-requests', INITIAL_RUN_REQUESTS)]);
     return run;
   },
   getMyRuns: async () => {
@@ -411,22 +473,22 @@ export const api = {
     }
 
     const update = (arr) => arr.map((r) => (r.id === id ? { ...r, status } : r));
-    writeStore('br-my-runs', update(readStore('br-my-runs')));
-    writeStore('br-run-requests', update(readStore('br-run-requests')));
+    writeStore('br-my-runs', update(seedOnce('br-my-runs', INITIAL_RUN_REQUESTS)));
+    writeStore('br-run-requests', update(seedOnce('br-run-requests', INITIAL_RUN_REQUESTS)));
     return { ok: true };
   },
 
   // Manager inbox & run approvals
-  getDonationsInbox: async () => readStore('br-donations-inbox'),
+  getDonationsInbox: async () => seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX),
   confirmDonation: async (id) => {
-    writeStore('br-donations-inbox', readStore('br-donations-inbox').filter((d) => d.id !== id));
+    writeStore('br-donations-inbox', seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX).filter((d) => d.id !== id));
     return { ok: true };
   },
-  getRunRequests: async () => readStore('br-run-requests').filter((r) => r.status === 'PENDING'),
+  getRunRequests: async () => seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.status === 'PENDING'),
   decideRunRequest: async (id, decision) => {
     const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
-    writeStore('br-run-requests', readStore('br-run-requests').filter((r) => r.id !== id));
-    writeStore('br-my-runs', readStore('br-my-runs').map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
+    writeStore('br-run-requests', seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.id !== id));
+    writeStore('br-my-runs', seedOnce('br-my-runs', INITIAL_RUN_REQUESTS).map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
     return { ok: true };
   },
 };

@@ -34,13 +34,13 @@ public class ClaimController {
     }
 
     @Operation(
-            summary = "Create a new claim (VOLUNTEER)",
-            description = "Atomically reserves stock at a collection point against an open shelter request. Requires an Idempotency-Key UUID."
+            summary = "Create a new claim request (VOLUNTEER)",
+            description = "Creates a REQUESTED claim after verifying stock and open shelter need without reserving stock. Requires an Idempotency-Key UUID."
     )
     @ApiResponses({
             @ApiResponse(
                     responseCode = "201",
-                    description = "Claim created",
+                    description = "Claim request created (REQUESTED)",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ClaimResponse.class))
             ),
@@ -85,6 +85,82 @@ public class ClaimController {
         ClaimService.CreateClaimResult result = claimService.createClaim(actor, idempotencyKey, cmd);
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(ClaimResponse.from(result.claim()));
+    }
+
+    @Operation(
+            summary = "Approve a requested claim (COORDINATOR)",
+            description = "Transitions REQUESTED -> CLAIMED, reserves stock and shelter request need, resets expiresAt to now + 30m, and logs CLAIMED to ledger."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claim approved (CLAIMED)",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing or blank X-Actor-Id header",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "Claim not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "INVALID_TRANSITION, OUT_OF_STOCK, NEED_CLOSED, or INSUFFICIENT_NEED",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
+    @PostMapping("/{claimId}/approve")
+    public ResponseEntity<ClaimResponse> approve(
+            @PathVariable String claimId,
+            @Parameter(description = "Coordinator actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.approve(claimId, requireActorId(actorId))));
+    }
+
+    @Operation(
+            summary = "Decline a requested claim (COORDINATOR)",
+            description = "Transitions REQUESTED -> DECLINED without modifying stock or shelter request counters."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claim declined (DECLINED)",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing or blank X-Actor-Id header",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "Claim not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "INVALID_TRANSITION",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
+    @PostMapping("/{claimId}/decline")
+    public ResponseEntity<ClaimResponse> decline(
+            @PathVariable String claimId,
+            @Parameter(description = "Coordinator actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.decline(claimId, requireActorId(actorId))));
     }
 
     @Operation(summary = "List claims for the current volunteer (VOLUNTEER)")
@@ -221,13 +297,13 @@ public class ClaimController {
     }
 
     @Operation(
-            summary = "Cancel a claim and release reserved inventory (VOLUNTEER)",
-            description = "Transitions CLAIMED or PICKED_UP -> CANCELLED and restores stock and shelter remainingNeed. Idempotent if already CANCELLED."
+            summary = "Cancel a claim (VOLUNTEER)",
+            description = "Transitions REQUESTED -> CANCELLED without stock changes, or CLAIMED/PICKED_UP -> CANCELLED while restoring stock and shelter remainingNeed. Idempotent if already CANCELLED."
     )
     @ApiResponses({
             @ApiResponse(
                     responseCode = "200",
-                    description = "Claim cancelled and inventory released",
+                    description = "Claim cancelled",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ClaimResponse.class))
             ),
@@ -251,7 +327,7 @@ public class ClaimController {
             ),
             @ApiResponse(
                     responseCode = "409",
-                    description = "INVALID_TRANSITION (e.g., already DELIVERED)",
+                    description = "INVALID_TRANSITION (e.g., already DELIVERED or DECLINED)",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class))
             )
@@ -262,6 +338,14 @@ public class ClaimController {
             @Parameter(description = "Volunteer actor ID", required = true)
             @RequestHeader("X-Actor-Id") String actorId) {
         return ResponseEntity.ok(ClaimResponse.from(claimService.cancel(claimId, requireActorId(actorId))));
+    }
+
+    @Operation(summary = "List claims (optionally filtered by status, e.g. REQUESTED)")
+    @GetMapping
+    public List<ClaimResponse> listClaims(
+            @Parameter(description = "Optional ClaimStatus filter (e.g. REQUESTED, CLAIMED, PICKED_UP, DELIVERED)")
+            @RequestParam(required = false) String status) {
+        return claimService.listClaims(status);
     }
 
     private static String requireActorId(String actorId) {

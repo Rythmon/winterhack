@@ -113,6 +113,15 @@ def ensure_all_tables(dynamodb) -> None:
         ],
     )
     ensure_table(dynamodb, "BlanketRun_Idempotency", "scopedKey")
+    ensure_table(
+        dynamodb,
+        "BlanketRun_Donations",
+        "donationId",
+        gsis=[
+            {"name": "cpId-index", "pk": "cpId", "sk": "createdAt"},
+            {"name": "donorId-index", "pk": "donorId", "sk": "createdAt"},
+        ],
+    )
 
 
 def put_items(dynamodb, table_name: str, items: list[dict]) -> None:

@@ -9,7 +9,10 @@ const initials = (name = '') =>
 
 // Short names for the phone bottom bar.
 const shortLabel = (l) => {
-  const t = l === 'Donations inbox' ? 'Inbox' : l.replace('Volunteer ', '');
+  if (l === 'Donations inbox') return 'Inbox';
+  if (l === 'Donation requests') return 'Raised';
+  if (l === 'Raise a request') return 'Raise';
+  const t = l.replace('Volunteer ', '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 

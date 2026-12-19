@@ -7,22 +7,24 @@ const settle = (p, fb) => p.then((v) => v).catch(() => fb);
 // Inventory manager overview.
 export default function DashboardPage() {
   const { data } = useLoad(async () => {
-    const [summary, needs, points, health, inbox, requests] = await Promise.all([
+    const [summary, needs, points, health, inbox, requests, donationRequests] = await Promise.all([
       settle(api.getSummary(), null),
       settle(api.getOpenNeeds(), []),
       settle(api.getCollectionPoints(), []),
       settle(api.getHealth(), null),
       settle(api.getDonationsInbox(), []),
       settle(api.getRunRequests(), []),
+      settle(api.getDonationRequestsInbox(), []),
     ]);
-    return { summary, needs, points, health, inbox, requests };
-  }, [], { summary: null, needs: [], points: [], health: null, inbox: [], requests: [] });
+    return { summary, needs, points, health, inbox, requests, donationRequests };
+  }, [], { summary: null, needs: [], points: [], health: null, inbox: [], requests: [], donationRequests: [] });
 
   const s = data?.summary;
   const total = Number(s?.totalDonated) || 0;
   const share = (v) => (total ? `${Math.max(0, (Number(v) / total) * 100)}%` : '0%');
   const toConfirm = (data?.inbox ?? []).length;
   const toApprove = (data?.requests ?? []).filter((r) => !r.status || ['PENDING', 'REQUESTED'].includes(String(r.status).toUpperCase())).length;
+  const toReviewRequests = (data?.donationRequests ?? []).length;
 
   const kpis = [
     ['Donated', s?.totalDonated],
@@ -45,6 +47,11 @@ export default function DashboardPage() {
         <Link to="/requests" className="attn-item">
           <span className="attn-num num">{data ? fmt(toApprove) : '\u2013'}</span>
           <span className="attn-text"><strong>Volunteer requests to approve</strong>Runs waiting for a decision</span>
+          <Icon name="arrow" size={16} />
+        </Link>
+        <Link to="/donation-requests" className="attn-item">
+          <span className="attn-num num">{data ? fmt(toReviewRequests) : '\u2013'}</span>
+          <span className="attn-text"><strong>Donation requests to review</strong>Volunteer-raised requests waiting on you</span>
           <Icon name="arrow" size={16} />
         </Link>
       </section>

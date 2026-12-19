@@ -859,7 +859,7 @@ a {
 
 .attn {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: var(--s-4);
     margin-bottom: var(--s-5);
 }
@@ -1167,6 +1167,7 @@ a {
     align-items: center;
     justify-content: space-between;
     gap: var(--s-3);
+    flex-wrap: wrap;
 }
 
 .need-nums {

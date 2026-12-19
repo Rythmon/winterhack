@@ -2,6 +2,7 @@ package com.blanketrun.controller;
 
 import com.blanketrun.dto.CollectionPointResponse;
 import com.blanketrun.dto.DonationRequest;
+import com.blanketrun.dto.DonationResponse;
 import com.blanketrun.dto.StockItemResponse;
 import com.blanketrun.exception.ApiError;
 import com.blanketrun.repository.IdempotencyKeys;
@@ -53,26 +54,27 @@ public class CollectionPointController {
         return stockService.getStockForCollectionPoint(cpId);
     }
 
+
     @Operation(
-            summary = "Record a new donation at a collection point (COORDINATOR)",
-            description = "Requires an Idempotency-Key UUID. Mint a fresh UUID per user action and reuse the same UUID across retries of that attempt."
+            summary = "Submit a new donation at a collection point (DONOR)",
+            description = "Creates a SUBMITTED donation record without modifying stock. Requires X-Actor-Id and an Idempotency-Key UUID."
     )
     @ApiResponses({
             @ApiResponse(
                     responseCode = "201",
-                    description = "Donation recorded",
+                    description = "Donation submitted (pending coordinator confirmation)",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
-                            schema = @Schema(implementation = StockItemResponse.class))
+                            schema = @Schema(implementation = DonationResponse.class))
             ),
             @ApiResponse(
                     responseCode = "200",
-                    description = "Idempotent replay — stock unchanged",
+                    description = "Idempotent replay — existing donation returned",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
-                            schema = @Schema(implementation = StockItemResponse.class))
+                            schema = @Schema(implementation = DonationResponse.class))
             ),
             @ApiResponse(
                     responseCode = "400",
-                    description = "Missing/invalid Idempotency-Key, malformed JSON, or validation error",
+                    description = "Missing/invalid X-Actor-Id or Idempotency-Key, malformed JSON, or validation error",
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class))
             ),
@@ -90,18 +92,22 @@ public class CollectionPointController {
             )
     })
     @PostMapping("/{cpId}/donations")
-    public ResponseEntity<StockItemResponse> addDonation(
+    public ResponseEntity<DonationResponse> addDonation(
             @PathVariable String cpId,
             @Valid @RequestBody DonationRequest request,
-            @RequestHeader(value = "X-Actor-Id", defaultValue = "local-coordinator") String actorId,
+            @Parameter(description = "Donor actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId,
             @Parameter(description = "Unique UUID per donation attempt", required = true)
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
 
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("X-Actor-Id header is required");
+        }
         String normalizedKey = IdempotencyKeys.parseOrThrow(idempotencyKey).toString();
 
-        StockService.DonationResult result = stockService.addDonation(cpId, request, actorId, normalizedKey);
+        StockService.DonationResult result = stockService.addDonation(cpId, request, actorId.trim(), normalizedKey);
 
         HttpStatus status = result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
-        return ResponseEntity.status(status).body(result.stock());
+        return ResponseEntity.status(status).body(result.donation());
     }
 }
