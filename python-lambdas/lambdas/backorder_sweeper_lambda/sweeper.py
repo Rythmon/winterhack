@@ -90,7 +90,7 @@ def run_pre_expiry_and_sweep(
                         "cpId": claim.get("cpId"),
                         "shelterId": claim.get("shelterId"),
                         "itemType": claim.get("itemType"),
-                        "qty": int(claim.get("qty", 0)),
+                        "qty": int(claim.get("qty") if claim.get("qty") is not None else claim.get("quantity", 0)),
                         "expiresAt": expires_at,
                         "minutesRemaining": minutes_left,
                         "actionPrompt": "CONFIRM_OR_DELIVER_PARTIAL_BEFORE_24H_EXPIRY",
