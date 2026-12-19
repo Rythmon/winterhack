@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAuth } from '../context/AuthContext'
+import '../landing.css'
 
 function LandingPage({ onDemo }) {
     const { login } = useAuth()
