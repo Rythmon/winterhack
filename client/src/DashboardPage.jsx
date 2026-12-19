@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from './api';
+import { api, canonicalFlowEnabled } from './api';
 import { Banner, Empty, Icon, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
 
 const settle = (p, fb) => p.then((v) => v).catch(() => fb);
@@ -67,11 +67,11 @@ export default function DashboardPage() {
           <span className="attn-text"><strong>Volunteer requests to approve</strong>Runs waiting for a decision</span>
           <Icon name="arrow" size={16} />
         </Link>
-        <Link to="/donation-requests" className="attn-item">
+        {!canonicalFlowEnabled && <Link to="/donation-requests" className="attn-item">
           <span className="attn-num num">{data ? fmt(toReviewRequests) : '\u2013'}</span>
           <span className="attn-text"><strong>Donation requests to review</strong>Volunteer-raised requests waiting on you</span>
           <Icon name="arrow" size={16} />
-        </Link>
+        </Link>}
       </section>
 
       <section className="kpi-strip" aria-label="Key figures">
@@ -129,7 +129,7 @@ export default function DashboardPage() {
         </section>
       </div>
 
-      <section className="panel" aria-label="Distribution optimizer" style={{ marginBottom: 20 }}>
+      {!canonicalFlowEnabled && <section className="panel" aria-label="Distribution optimizer" style={{ marginBottom: 20 }}>
         <div className="panel-head">
           <div>
             <h2 className="panel-title">Distribution optimizer</h2>
@@ -192,7 +192,7 @@ export default function DashboardPage() {
             </>
           )}
         </div>
-      </section>
+      </section>}
 
       <section className="health" aria-label="System health">
         <StatusPill status={data?.health?.status ?? 'UNKNOWN'} />

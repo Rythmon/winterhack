@@ -16,10 +16,10 @@ const shortLabel = (l) => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-function RoleSwitch({ role, onPick }) {
+function RoleSwitch({ role, onPick, options = ROLES }) {
   return (
     <div className="seg" role="group" aria-label="Demo role">
-      {ROLES.map((r) => (
+      {options.map((r) => (
         <button key={r.value} type="button" aria-pressed={normalizeRole(role) === r.value} onClick={() => onPick(r.value)}>
           {r.label}
         </button>
@@ -36,11 +36,12 @@ function RoleSwitch({ role, onPick }) {
  *   badges       optional { '/inbox': 3, '/requests': 2 } counts shown on nav items
  * Routes render through <Outlet />.
  */
-export default function AppLayout({ user, onRoleChange, onLogout, badges = {} }) {
+export default function AppLayout({ user, onRoleChange, onLogout, badges = {}, roleOptions, demoMode = false }) {
   const [drawer, setDrawer] = useState(false);
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const role = normalizeRole(user?.role);
+  const switchRoles = roleOptions ? ROLES.filter((r) => roleOptions.includes(r.value)) : ROLES;
 
   const items = navFor(role);
   const main = items.filter((n) => !n.account);
@@ -89,7 +90,7 @@ export default function AppLayout({ user, onRoleChange, onLogout, badges = {} })
           <span className="nav-label">Account</span>
           {links(account)}
         </nav>
-        <div className="sidebar-foot">Season 2026&ndash;27 &middot; Demo Mode</div>
+        <div className="sidebar-foot">Season 2026&ndash;27{demoMode ? ' · Demo Mode' : ''}</div>
       </aside>
 
       <div className="main">
@@ -104,10 +105,10 @@ export default function AppLayout({ user, onRoleChange, onLogout, badges = {} })
           </div>
 
           <div className="topbar-right">
-            <div className="demo-switch">
-              <span className="demo-switch-label">Demo role</span>
-              <RoleSwitch role={role} onPick={pickRole} />
-            </div>
+            {onRoleChange && <div className="demo-switch">
+              <span className="demo-switch-label">{demoMode ? 'Demo role' : 'Your roles'}</span>
+              <RoleSwitch role={role} onPick={pickRole} options={switchRoles} />
+            </div>}
             <div className="user-pill">
               <span className="avatar" aria-hidden="true">{initials(user?.name)}</span>
               <span className="user-meta">
@@ -158,14 +159,14 @@ export default function AppLayout({ user, onRoleChange, onLogout, badges = {} })
             </div>
             <nav className="nav">{links(items)}</nav>
             <div className="drawer-section">
-              <div className="eyebrow" style={{ marginBottom: 8 }}>Demo role</div>
-              <div className="seg" role="group" aria-label="Demo role" style={{ display: 'flex' }}>
-                {ROLES.map((r) => (
+              {onRoleChange && <><div className="eyebrow" style={{ marginBottom: 8 }}>{demoMode ? 'Demo role' : 'Your roles'}</div>
+              <div className="seg" role="group" aria-label="Available roles" style={{ display: 'flex' }}>
+                {switchRoles.map((r) => (
                   <button key={r.value} type="button" aria-pressed={role === r.value} onClick={() => pickRole(r.value)}>
                     {r.label.replace('Inventory manager', 'Manager')}
                   </button>
                 ))}
-              </div>
+              </div></>}
               <button type="button" className="btn btn--block" style={{ marginTop: 16 }} onClick={onLogout}>
                 <Icon name="logout" size={16} /> Log out
               </button>

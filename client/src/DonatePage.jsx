@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from './api';
+import { api, canonicalFlowEnabled } from './api';
 import { coordsOf, fmtKm, kmFrom, useGeo } from './geo.js';
 import LocationBar from './LocationBar.jsx';
 import { Banner, Empty, ITEM_TYPES, PageHead, fmt, itemLabel } from './ui.jsx';
 
 const MAX_NOTE = 200;
-const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', exactAddress: '', photo: '', requestId: '' };
+const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', exactAddress: '', photo: '', requestId: '', shortageId: '' };
 
 export default function DonatePage() {
   const geo = useGeo();
   const [points, setPoints] = useState([]);
   const [nearbyReqs, setNearbyReqs] = useState([]);
+  const [shortages, setShortages] = useState([]);
+  const [shortageError, setShortageError] = useState('');
   const [form, setForm] = useState(INITIAL);
   const [touchedHub, setTouchedHub] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,6 +46,16 @@ export default function DonatePage() {
     [sorted, effectiveCpId],
   );
   const origin = geo.coords ?? coordsOf(selectedHub);
+  const showShortages = canonicalFlowEnabled || localStorage.getItem('blanket-run-demo') === 'true';
+
+  useEffect(() => {
+    if (!showShortages) return undefined;
+    let live = true;
+    api.getShortages()
+      .then((list) => { if (live) setShortages(list); })
+      .catch((error) => { if (live) setShortageError(error?.message || 'Could not load current shortages.'); });
+    return () => { live = false; };
+  }, [showShortages]);
 
   const loadNearbyRequests = useCallback(() => {
     return api
@@ -53,10 +65,12 @@ export default function DonatePage() {
   }, [origin?.latitude, origin?.longitude]);
 
   useEffect(() => {
+    if (showShortages) return;
     loadNearbyRequests();
-  }, [loadNearbyRequests]);
+  }, [loadNearbyRequests, showShortages]);
 
   const linkedReq = nearbyReqs.find((r) => r.id === form.requestId) ?? null;
+  const linkedShortage = shortages.find((s) => String(s.id ?? s.needId) === String(form.shortageId)) ?? null;
 
   const set = (k) => (e) => {
     if (k === 'collectionPointId') setTouchedHub(true);
@@ -94,6 +108,7 @@ export default function DonatePage() {
         itemType: form.itemType,
         quantity: qty,
         requestId: form.requestId || null,
+        shortageId: form.shortageId || null,
         pickupNote: [form.pickupNote.trim(), form.exactAddress.trim()].filter(Boolean).join(' · '),
         ...(form.requestId ? { requestId: form.requestId } : {}),
         latitude,
@@ -107,7 +122,8 @@ export default function DonatePage() {
       });
       setForm((f) => ({ ...INITIAL, collectionPointId: effectiveCpId || f.collectionPointId }));
       setPhotoPreview('');
-      loadNearbyRequests();
+      if (showShortages) api.getShortages().then(setShortages).catch(() => {});
+      else loadNearbyRequests();
     } catch (err) {
       setResult({ kind: 'err', text: err?.message || 'The donation could not be saved. Try again.' });
     } finally {
@@ -128,7 +144,7 @@ export default function DonatePage() {
       <div className="donation-route" aria-label="Donation route">
         <div><span>1</span><strong>Donor</strong><small>You submit from {geo.coords ? 'your location' : 'your area'}</small></div>
         <i>→</i>
-        <div><span>2</span><strong>Collection hub</strong><small>{sorted[0]?.name || 'Nearest available hub'}</small></div>
+        <div><span>2</span><strong>Collection hub</strong></div>
         <i>→</i>
         <div><span>3</span><strong>Shelter</strong><small>Matched after confirmation</small></div>
       </div>
@@ -141,11 +157,14 @@ export default function DonatePage() {
                 {result.text}
               </Banner>
             )}
-            {linkedReq && (
+              {linkedReq && (
               <Banner kind="ok" onClose={() => setForm((f) => ({ ...f, requestId: '' }))}>
                 Linked to volunteer request in <strong>{linkedReq.locality}</strong> ({itemLabel(linkedReq.itemType)}).
               </Banner>
             )}
+              {linkedShortage && <Banner kind="ok" onClose={() => setForm((f) => ({ ...f, shortageId: '' }))}>
+                Listing for <strong>{linkedShortage.destinationName ?? linkedShortage.locality}</strong> shortage. Hub stock updates after manager confirmation.
+              </Banner>}
 
             <div className="field">
               <label className="label" htmlFor="cp">
@@ -271,7 +290,32 @@ export default function DonatePage() {
         </aside>
       </div>
 
-      <section className="panel" style={{ marginTop: 24 }} aria-label="Requests near you">
+      {showShortages && <section className="panel" style={{ marginTop: 24 }} aria-label="Clothing shortages">
+        <div className="panel-head">
+          <div><h2 className="panel-title">Clothing needed</h2><div className="row-sub">Open shortages at shelters and relief locations. Listed items join hub stock after manager confirmation.</div></div>
+          <span className="panel-meta num">{shortages.length} open</span>
+        </div>
+        {shortageError && <div className="panel-body"><Banner kind="err">{shortageError}</Banner></div>}
+        {shortages.length === 0 ? <Empty title="No open shortages">New needs will appear here after distribution planning.</Empty> : (
+          <ul className="rows">
+            {shortages.map((need) => {
+              const quantity = Number(need.unmetQty ?? 0);
+              return <li key={need.id ?? need.needId} className="row row--wrap">
+                <div className="row-main">
+                  <strong>{need.destinationName ?? need.locality ?? 'Relief location'}</strong>
+                  <div className="row-sub">{need.locality ?? need.address ?? ''} · {fmt(quantity)} × {itemLabel(need.itemType)} needed</div>
+                </div>
+                <button type="button" className="btn btn--sm btn--primary" onClick={() => {
+                  setForm((f) => ({ ...f, itemType: need.itemType, quantity: Math.min(10000, Math.max(1, quantity)), requestId: '', shortageId: need.id ?? need.needId }));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}>List these items</button>
+              </li>;
+            })}
+          </ul>
+        )}
+      </section>}
+
+      {!showShortages && <section className="panel" style={{ marginTop: 24 }} aria-label="Requests near you">
         <div className="panel-head">
           <h2 className="panel-title">Requests near you</h2>
           <span className="panel-meta num">{nearbyReqs.length} approved</span>
@@ -327,7 +371,7 @@ export default function DonatePage() {
             })}
           </ul>
         )}
-      </section>
+      </section>}
     </>
   );
 }
