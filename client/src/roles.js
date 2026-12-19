@@ -23,6 +23,7 @@ const NAV = {
   VOLUNTEER: [
     { to: '/runs', label: 'Nearby runs', icon: 'pin' },
     { to: '/my-runs', label: 'My runs', icon: 'route' },
+    { to: '/shelters', label: 'Raise need', icon: 'building' },
     PROFILE,
   ],
   INVENTORY_MANAGER: [
