@@ -14,6 +14,9 @@ public class TableNames {
     private final String stockLedger;
     private final String idempotency;
     private final String donations;
+    private final String donationRequests;
+    private final String communityRequests;
+    private final String communityRuns;
 
     public TableNames(
             @Value("${dynamodb.table.collection-points:BlanketRun_CollectionPoints}") String collectionPoints,
@@ -23,7 +26,10 @@ public class TableNames {
             @Value("${dynamodb.table.claims:BlanketRun_Claims}") String claims,
             @Value("${dynamodb.table.stock-ledger:BlanketRun_StockLedger}") String stockLedger,
             @Value("${dynamodb.table.idempotency:BlanketRun_Idempotency}") String idempotency,
-            @Value("${dynamodb.table.donations:BlanketRun_Donations}") String donations
+            @Value("${dynamodb.table.donations:BlanketRun_Donations}") String donations,
+            @Value("${dynamodb.table.donation-requests:BlanketRun_DonationRequests}") String donationRequests,
+            @Value("${dynamodb.table.community-requests:BlanketRun_CommunityRequests}") String communityRequests,
+            @Value("${dynamodb.table.community-runs:BlanketRun_CommunityRuns}") String communityRuns
     ) {
         this.collectionPoints = collectionPoints;
         this.stock = stock;
@@ -33,6 +39,9 @@ public class TableNames {
         this.stockLedger = stockLedger;
         this.idempotency = idempotency;
         this.donations = donations;
+        this.donationRequests = donationRequests;
+        this.communityRequests = communityRequests;
+        this.communityRuns = communityRuns;
     }
 
     public String collectionPoints() { return collectionPoints; }
@@ -43,4 +52,7 @@ public class TableNames {
     public String stockLedger()      { return stockLedger; }
     public String idempotency()      { return idempotency; }
     public String donations()        { return donations; }
+    public String donationRequests() { return donationRequests; }
+    public String communityRequests(){ return communityRequests; }
+    public String communityRuns()    { return communityRuns; }
 }

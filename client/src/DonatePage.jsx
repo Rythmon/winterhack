@@ -93,6 +93,7 @@ export default function DonatePage() {
         collectionPointId: effectiveCpId,
         itemType: form.itemType,
         quantity: qty,
+        requestId: form.requestId || null,
         pickupNote: [form.pickupNote.trim(), form.exactAddress.trim()].filter(Boolean).join(' · '),
         latitude,
         longitude,
