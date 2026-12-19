@@ -1,0 +1,252 @@
+.listing-layout {
+    display: grid;
+    grid-template-columns: minmax(360px, .85fr) minmax(380px, 1.15fr);
+    gap: 14px
+}
+
+.listing-tabs {
+    display: flex;
+    border: 1px solid #d8d8d2;
+    border-bottom: 0;
+    background: #fff
+}
+
+.listing-tabs button {
+    flex: 1;
+    height: 48px;
+    border: 0;
+    border-right: 1px solid #d8d8d2;
+    background: #fff
+}
+
+.listing-tabs button:last-child {
+    border-right: 0
+}
+
+.listing-tabs button.active {
+    background: #111;
+    color: #fff
+}
+
+.listing-form {
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 20px
+}
+
+.listing-form label {
+    display: block;
+    margin-top: 14px;
+    font-size: 12px;
+    font-weight: 800
+}
+
+.listing-form label:first-child {
+    margin-top: 0
+}
+
+.listing-form input,
+.listing-form select,
+.listing-form textarea {
+    width: 100%;
+    height: 44px;
+    margin-top: 7px;
+    border: 1px solid #aaa;
+    background: #fff;
+    padding: 0 10px
+}
+
+.listing-form textarea {
+    height: 78px;
+    padding-top: 10px;
+    resize: vertical
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px
+}
+
+.image-upload {
+    margin-bottom: 14px
+}
+
+.image-upload input {
+    height: auto;
+    margin: 8px 0;
+    border: 0;
+    padding: 0
+}
+
+.image-upload img {
+    display: block;
+    width: 100%;
+    height: 170px;
+    margin-top: 10px;
+    object-fit: cover;
+    border: 1px solid #d8d8d2
+}
+
+.upload-placeholder {
+    height: 120px;
+    margin-top: 8px;
+    border: 1px dashed #999;
+    display: grid;
+    place-items: center;
+    color: #777
+}
+
+.publish-button {
+    width: 100%;
+    margin-top: 4px
+}
+
+.listing-map-column {
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #d8d8d2;
+    padding: 12px
+}
+
+.map-header {
+    height: 58px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between
+}
+
+.map-header p {
+    margin: 0 0 3px;
+    font-size: 10px;
+    letter-spacing: .12em
+}
+
+.map-header button {
+    border: 1px solid #111;
+    background: #fff;
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12px
+}
+
+.listing-map {
+    width: 100%;
+    height: 520px;
+    border: 1px solid #d8d8d2
+}
+
+.coordinates {
+    text-align: right;
+    color: #777;
+    font-size: 12px
+}
+
+.published-section {
+    margin-top: 24px
+}
+
+.published-section h2 {
+    font-size: 18px
+}
+
+.listing-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px
+}
+
+.listing-card {
+    background: #fff;
+    border: 1px solid #d8d8d2
+}
+
+.listing-card>img,
+.listing-image-placeholder {
+    width: 100%;
+    height: 150px;
+    object-fit: cover
+}
+
+.listing-image-placeholder {
+    display: grid;
+    place-items: center;
+    background: #ecece7;
+    color: #777;
+    font-size: 11px
+}
+
+.listing-card-body {
+    padding: 14px
+}
+
+.listing-card-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 800
+}
+
+.listing-card h3 {
+    margin: 12px 0 6px
+}
+
+.listing-card p {
+    margin: 0;
+    color: #777;
+    font-size: 13px
+}
+
+.listing-card small {
+    display: block;
+    margin-top: 10px;
+    color: #999
+}
+
+.listing-alert {
+    margin-bottom: 10px
+}
+
+.listing-location-marker {
+    background: transparent;
+    border: 0
+}
+
+.listing-location-marker span {
+    display: block;
+    width: 20px;
+    height: 20px;
+    border: 3px solid #fff;
+    border-radius: 50% 50% 50% 0;
+    background: #111;
+    transform: rotate(-45deg);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .35)
+}
+
+@media(max-width:1050px) {
+    .listing-layout {
+        grid-template-columns: 1fr
+    }
+
+    .listing-map {
+        height: 420px
+    }
+
+    .listing-grid {
+        grid-template-columns: 1fr 1fr
+    }
+}
+
+@media(max-width:620px) {
+    .form-grid {
+        grid-template-columns: 1fr
+    }
+
+    .listing-grid {
+        grid-template-columns: 1fr
+    }
+
+    .listing-map {
+        height: 350px
+    }
+}

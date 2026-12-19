@@ -1,0 +1,12 @@
+{
+  "name": "winterhack",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm install",
+    "build": "npm run build",
+    "output_directory": "dist"
+  }
+}
