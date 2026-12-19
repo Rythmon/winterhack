@@ -6,6 +6,7 @@ import { normalizeRole } from './roles.js';
 export const ROLES = [
   { value: 'DONOR', label: 'Donor' },
   { value: 'VOLUNTEER', label: 'Volunteer' },
+  { value: 'SHELTER', label: 'Shelter' },
   { value: 'INVENTORY_MANAGER', label: 'Inventory manager' },
 ];
 export const roleLabel = (role) => ROLES.find((r) => r.value === normalizeRole(role))?.label ?? 'Donor';

@@ -1,7 +1,8 @@
-// Role model + role-based navigation. Roles: DONOR | VOLUNTEER | INVENTORY_MANAGER
+// Role model + role-based navigation. Roles: DONOR | VOLUNTEER | SHELTER | INVENTORY_MANAGER
 export const ROLE_HOME = {
   DONOR: '/donate',
   VOLUNTEER: '/runs',
+  SHELTER: '/shelter',
   INVENTORY_MANAGER: '/',
 };
 
@@ -9,6 +10,7 @@ export function normalizeRole(role) {
   const r = String(role ?? '').toUpperCase().replace(/[\s-]+/g, '_');
   if (r === 'MANAGER' || r === 'INVENTORY' || r === 'INVENTORY_MANAGER' || r === 'COORDINATOR') return 'INVENTORY_MANAGER';
   if (r === 'VOLUNTEER') return 'VOLUNTEER';
+  if (r === 'SHELTER') return 'SHELTER';
   return 'DONOR';
 }
 
@@ -23,8 +25,11 @@ const NAV = {
   VOLUNTEER: [
     { to: '/runs', label: 'Nearby runs', icon: 'pin' },
     { to: '/my-runs', label: 'My runs', icon: 'route' },
-    { to: '/shelters', label: 'Raise need', icon: 'building' },
     { to: '/raise', label: 'Raise a request', icon: 'plus' },
+    PROFILE,
+  ],
+  SHELTER: [
+    { to: '/shelter', label: 'My shelter', icon: 'building' },
     PROFILE,
   ],
   INVENTORY_MANAGER: [

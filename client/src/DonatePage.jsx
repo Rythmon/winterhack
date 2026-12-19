@@ -5,7 +5,7 @@ import LocationBar from './LocationBar.jsx';
 import { Banner, Empty, ITEM_TYPES, PageHead, fmt, itemLabel } from './ui.jsx';
 
 const MAX_NOTE = 200;
-const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', exactAddress: '', photo: '' };
+const INITIAL = { collectionPointId: '', itemType: 'BLANKET', quantity: 1, pickupNote: '', exactAddress: '', photo: '', requestId: '' };
 
 export default function DonatePage() {
   const geo = useGeo();
@@ -95,6 +95,7 @@ export default function DonatePage() {
         quantity: qty,
         requestId: form.requestId || null,
         pickupNote: [form.pickupNote.trim(), form.exactAddress.trim()].filter(Boolean).join(' · '),
+        ...(form.requestId ? { requestId: form.requestId } : {}),
         latitude,
         longitude,
         photo: form.photo,
@@ -106,6 +107,7 @@ export default function DonatePage() {
       });
       setForm((f) => ({ ...INITIAL, collectionPointId: effectiveCpId || f.collectionPointId }));
       setPhotoPreview('');
+      loadNearbyRequests();
     } catch (err) {
       setResult({ kind: 'err', text: err?.message || 'The donation could not be saved. Try again.' });
     } finally {

@@ -15,6 +15,7 @@ import MyRunsPage from './MyRunsPage.jsx';
 import ProfilePage from './ProfilePage.jsx';
 import RaiseRequestPage from './RaiseRequestPage.jsx';
 import ShelterNeedsPage from './ShelterNeedsPage.jsx';
+import ShelterPortalPage from './ShelterPortalPage.jsx';
 import VolunteerPage from './VolunteerPage.jsx';
 import VolunteerRequestsPage from './VolunteerRequestsPage.jsx';
 import { useAuth } from './context/AuthContext.jsx';
@@ -111,7 +112,8 @@ function AppRoutes() {
         <Route path="requests" element={only(['INVENTORY_MANAGER'], <VolunteerRequestsPage />)} />
         <Route path="donation-requests" element={only(['INVENTORY_MANAGER'], <DonationRequestsPage />)} />
         <Route path="hubs" element={only(['INVENTORY_MANAGER'], <CollectionPointsPage />)} />
-        <Route path="shelters" element={only(['INVENTORY_MANAGER', 'VOLUNTEER'], <ShelterNeedsPage />)} />
+        <Route path="shelters" element={only(['INVENTORY_MANAGER'], <ShelterNeedsPage />)} />
+        <Route path="shelter" element={only(['SHELTER'], <ShelterPortalPage user={user} />)} />
         <Route path="profile" element={<ProfilePage user={user} />} />
         <Route
           path="*"
