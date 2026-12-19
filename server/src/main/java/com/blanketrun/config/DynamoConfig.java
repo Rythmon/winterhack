@@ -45,7 +45,7 @@ public class DynamoConfig {
 
     @Bean
     public DynamoDbClient dynamoDbClient(
-            @Value("${aws.region:ap-south-1}") String region,
+            @Value("${aws.region:ap-southeast-2}") String region,
             @Value("${aws.dynamodb.endpoint:}") String endpoint) {
 
         var builder = DynamoDbClient.builder()

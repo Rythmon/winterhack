@@ -14,6 +14,7 @@ import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.repository.IdempotencyRepository;
 import com.blanketrun.repository.StockRepository;
 import com.blanketrun.util.Timestamps;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
@@ -33,16 +34,28 @@ public class StockService {
     private final StockRepository stockRepository;
     private final DonationRepository donationRepository;
     private final IdempotencyRepository idempotencyRepository;
+    private final VolunteerDonationRequestService donationRequestService;
 
     public StockService(
             CollectionPointRepository collectionPointRepository,
             StockRepository stockRepository,
             DonationRepository donationRepository,
             IdempotencyRepository idempotencyRepository) {
+        this(collectionPointRepository, stockRepository, donationRepository, idempotencyRepository, null);
+    }
+
+    @Autowired
+    public StockService(
+            CollectionPointRepository collectionPointRepository,
+            StockRepository stockRepository,
+            DonationRepository donationRepository,
+            IdempotencyRepository idempotencyRepository,
+            VolunteerDonationRequestService donationRequestService) {
         this.collectionPointRepository = collectionPointRepository;
         this.stockRepository = stockRepository;
         this.donationRepository = donationRepository;
         this.idempotencyRepository = idempotencyRepository;
+        this.donationRequestService = donationRequestService;
     }
 
     public List<StockItemResponse> getStockForCollectionPoint(String cpId) {
@@ -181,6 +194,9 @@ public class StockService {
             donation.setStatus(DonationStatus.RECEIVED.name());
             donation.setConfirmedAt(Timestamps.format(now));
             donation.setConfirmedBy(actorId);
+            if (donationRequestService != null && donation.getRequestId() != null && !donation.getRequestId().isBlank()) {
+                donationRequestService.recordDonation(donation.getRequestId(), donation.getQty());
+            }
             return DonationResponse.from(donation);
         } catch (TransactionCanceledException ex) {
             if (isConditionFailureAt(ex, DonationRepository.IDX_CONFIRM_DONATION)) {

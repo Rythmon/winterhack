@@ -23,7 +23,6 @@ public record DonationRequest(
         Double latitude,
         Double longitude
 ) {
-
         public DonationRequest(ItemType itemType, Integer qty, String note) {
                 this(itemType, qty, note, null, null, null);
         }

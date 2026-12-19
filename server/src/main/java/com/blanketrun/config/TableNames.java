@@ -44,15 +44,15 @@ public class TableNames {
         this.communityRuns = communityRuns;
     }
 
-    public String collectionPoints() { return collectionPoints; }
-    public String stock()            { return stock; }
-    public String shelters()         { return shelters; }
-    public String shelterRequests()  { return shelterRequests; }
-    public String claims()           { return claims; }
-    public String stockLedger()      { return stockLedger; }
-    public String idempotency()      { return idempotency; }
-    public String donations()        { return donations; }
-    public String donationRequests() { return donationRequests; }
-    public String communityRequests(){ return communityRequests; }
-    public String communityRuns()    { return communityRuns; }
+    public String collectionPoints()  { return collectionPoints; }
+    public String stock()             { return stock; }
+    public String shelters()          { return shelters; }
+    public String shelterRequests()   { return shelterRequests; }
+    public String claims()            { return claims; }
+    public String stockLedger()       { return stockLedger; }
+    public String idempotency()       { return idempotency; }
+    public String donations()         { return donations; }
+    public String donationRequests()  { return donationRequests; }
+    public String communityRequests() { return communityRequests; }
+    public String communityRuns()     { return communityRuns; }
 }

@@ -20,8 +20,8 @@ import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
 /**
- * Data access repository for {@code blanket_run_claims} and its GSIs
- * ({@code volunteer-claims-index} and {@code active-expiry-index}).
+ * Data access repository for {@code BlanketRun_Claims} and its GSIs
+ * ({@code volunteerId-index}, {@code active-expiry-index}, and {@code shelter-item-index}).
  */
 @Repository
 public class ClaimRepository {
