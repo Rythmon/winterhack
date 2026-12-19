@@ -92,6 +92,20 @@ public class StockRepository {
                 ))
                 .build();
 
+        TransactWriteItem updateStock = buildDonationStockUpdate(cpId, itemType, qty, now);
+        TransactWriteItem putLedger = buildDonationLedgerPut(
+                cpId, itemType, qty, actorId, null, note, nowInstant);
+
+        txExecutor.execute(TransactWriteItemsRequest.builder()
+                .transactItems(
+                        TransactWriteItem.builder().put(putIdempotency).build(),
+                        updateStock,
+                        putLedger
+                )
+                .build());
+    }
+
+    TransactWriteItem buildDonationStockUpdate(String cpId, String itemType, int qty, String nowIso) {
         Update updateStock = Update.builder()
                 .tableName(tableNames.stock())
                 .key(Map.of(
@@ -109,28 +123,30 @@ public class StockRepository {
                         ":q", AttributeValue.fromN(String.valueOf(qty)),
                         ":zero", AttributeValue.fromN("0"),
                         ":one", AttributeValue.fromN("1"),
-                        ":now", AttributeValue.fromS(now)
+                        ":now", AttributeValue.fromS(nowIso)
                 ))
                 .build();
+        return TransactWriteItem.builder().update(updateStock).build();
+    }
 
-        TransactWriteItem putLedger = StockLedgerItems.putItem(
+    TransactWriteItem buildDonationLedgerPut(
+            String cpId,
+            String itemType,
+            int qty,
+            String actorId,
+            String refId,
+            String note,
+            Instant nowInstant) {
+        return StockLedgerItems.putItem(
                 tableNames.stockLedger(),
                 cpId,
                 itemType,
                 LedgerEventType.DONATED,
                 qty,
                 actorId,
-                null,
+                refId,
                 note,
                 nowInstant
         );
-
-        txExecutor.execute(TransactWriteItemsRequest.builder()
-                .transactItems(
-                        TransactWriteItem.builder().put(putIdempotency).build(), // index 0
-                        TransactWriteItem.builder().update(updateStock).build(), // index 1
-                        putLedger                                                // index 2
-                )
-                .build());
     }
 }

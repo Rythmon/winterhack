@@ -55,34 +55,46 @@ class ClaimConcurrencyIntegrationTest {
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 20);
 
         int threads = 20;
+        List<String> claimIds = new ArrayList<>(threads);
+        for (int i = 0; i < threads; i++) {
+            final String volunteerId = "vol-" + i;
+            String body = mapper.writeValueAsString(Map.of(
+                    "cpId", cpId,
+                    "itemType", ITEM_TYPE,
+                    "shelterId", shelterId,
+                    "quantity", 1,
+                    "requestVersion", reqVersion));
+
+            MvcResult createRes = mvc.perform(post("/claims")
+                            .header("X-Actor-Id", volunteerId)
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isCreated())
+                    .andReturn();
+
+            claimIds.add(mapper.readTree(createRes.getResponse().getContentAsString()).get("claimId").asText());
+        }
+
         CountDownLatch ready = new CountDownLatch(threads);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(threads);
 
         List<Future<ClaimOutcome>> futures = new ArrayList<>();
         for (int i = 0; i < threads; i++) {
-            final String volunteerId = "vol-" + i;
+            final String claimId = claimIds.get(i);
+            final String coordinatorId = "coord-" + (i % 3);
             futures.add(pool.submit(() -> {
                 ready.countDown();
                 start.await();
 
-                String body = mapper.writeValueAsString(Map.of(
-                        "cpId", cpId,
-                        "itemType", ITEM_TYPE,
-                        "shelterId", shelterId,
-                        "quantity", 1,
-                        "requestVersion", reqVersion));
-
-                MvcResult res = mvc.perform(post("/claims")
-                                .header("X-Actor-Id", volunteerId)
-                                .header("Idempotency-Key", UUID.randomUUID().toString())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(body))
+                MvcResult res = mvc.perform(post("/claims/{claimId}/approve", claimId)
+                                .header("X-Actor-Id", coordinatorId))
                         .andReturn();
 
                 int statusCode = res.getResponse().getStatus();
-                String code = statusCode == 201
-                        ? "CREATED"
+                String code = statusCode == 200
+                        ? "APPROVED"
                         : mapper.readTree(res.getResponse().getContentAsString()).path("code").asText();
                 return new ClaimOutcome(statusCode, code);
             }));
@@ -97,12 +109,12 @@ class ClaimConcurrencyIntegrationTest {
         }
         pool.shutdown();
 
-        long succeeded = outcomes.stream().filter(o -> o.status() == 201).count();
+        long succeeded = outcomes.stream().filter(o -> o.status() == 200).count();
         long outOfStock = outcomes.stream()
                 .filter(o -> o.status() == 409 && "OUT_OF_STOCK".equals(o.code()))
                 .count();
         long txConflicts = outcomes.stream()
-                .filter(o -> o.status() != 201 && !(o.status() == 409 && "OUT_OF_STOCK".equals(o.code())))
+                .filter(o -> o.status() != 200 && !(o.status() == 409 && "OUT_OF_STOCK".equals(o.code())))
                 .count();
 
         // Exactly 5 succeed; zero overselling; no unexpected errors
@@ -149,12 +161,24 @@ class ClaimConcurrencyIntegrationTest {
 
     private void donate(String cpId, String itemType, int qty, String actorId) throws Exception {
         String body = mapper.writeValueAsString(Map.of("itemType", itemType, "qty", qty));
-        mvc.perform(post("/collection-points/{cpId}/donations", cpId)
+        MvcResult submitRes = mvc.perform(post("/collection-points/{cpId}/donations", cpId)
                         .header("X-Actor-Id", actorId)
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String donationId = mapper.readTree(submitRes.getResponse().getContentAsString())
+                .get("donationId").asText();
+
+        MvcResult confirmRes = mvc.perform(post("/donations/{donationId}/confirm", donationId)
+                        .header("X-Actor-Id", actorId))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(mapper.readTree(confirmRes.getResponse().getContentAsString())
+                .get("status").asText()).isEqualTo("RECEIVED");
     }
 
     private long upsertNeed(String shelterId, String itemType, int needed) throws Exception {

@@ -16,22 +16,19 @@ public record DonationRequest(
         Integer qty,
 
         @Size(max = 200, message = "note must be 200 characters or fewer")
-        String note
+        String note,
 
+        @Size(max = 100, message = "requestId must be 100 characters or fewer")
+        String requestId
 ) {
 
-        @Override
-        public ItemType itemType() {
-                return itemType;
+        public DonationRequest(ItemType itemType, Integer qty, String note) {
+                this(itemType, qty, note, null);
         }
 
-        @Override
-        public String note() {
-                return note;
-        }
 
-        @Override
-        public Integer qty() {
-                return qty;
+        public String normalizedRequestId() {
+                return (requestId == null || requestId.isBlank()) ? null : requestId.trim();
         }
 }
+

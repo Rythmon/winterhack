@@ -13,6 +13,7 @@ public class TableNames {
     private final String claims;
     private final String stockLedger;
     private final String idempotency;
+    private final String donations;
 
     public TableNames(
             @Value("${dynamodb.table.collection-points:BlanketRun_CollectionPoints}") String collectionPoints,
@@ -21,9 +22,8 @@ public class TableNames {
             @Value("${dynamodb.table.shelter-requests:BlanketRun_ShelterRequests}") String shelterRequests,
             @Value("${dynamodb.table.claims:BlanketRun_Claims}") String claims,
             @Value("${dynamodb.table.stock-ledger:BlanketRun_StockLedger}") String stockLedger,
-            @Value("${dynamodb.table.idempotency:BlanketRun_Idempotency}") String idempotency
-
-
+            @Value("${dynamodb.table.idempotency:BlanketRun_Idempotency}") String idempotency,
+            @Value("${dynamodb.table.donations:BlanketRun_Donations}") String donations
     ) {
         this.collectionPoints = collectionPoints;
         this.stock = stock;
@@ -32,6 +32,7 @@ public class TableNames {
         this.claims = claims;
         this.stockLedger = stockLedger;
         this.idempotency = idempotency;
+        this.donations = donations;
     }
 
     public String collectionPoints() { return collectionPoints; }
@@ -40,5 +41,6 @@ public class TableNames {
     public String shelterRequests()  { return shelterRequests; }
     public String claims()           { return claims; }
     public String stockLedger()      { return stockLedger; }
-    public String idempotency() { return idempotency; }
+    public String idempotency()      { return idempotency; }
+    public String donations()        { return donations; }
 }
