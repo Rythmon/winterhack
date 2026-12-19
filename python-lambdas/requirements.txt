@@ -1,0 +1,4 @@
+# Runtime dependencies for AWS Lambda Python 3.12/3.13 (ARM64 Graviton).
+# All core business logic uses Python stdlib only (zero C-extension wheels).
+# AWS Lambda includes boto3/botocore natively, pinned here for reproducible local packaging.
+boto3>=1.35.0,<2.0.0
