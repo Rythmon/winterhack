@@ -55,6 +55,7 @@ env['AUTH_DEV_MODE'] = env.get('AUTH_DEV_MODE', 'false')
 env['DYNAMODB_EXPIRY_ENABLED'] = env.get('DYNAMODB_EXPIRY_ENABLED', 'false')
 env['COGNITO_ISSUER_URI'] = 'https://cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_mE0t7kv1Y'
 env['COGNITO_CLIENT_ID'] = '1v5fcj2r8t1k053ivf8504mtae'
+env['OPTIMIZER_FUNCTION_NAME'] = 'BlanketRun-OptimizerLambda'
 print(json.dumps({'Variables': env}))
 ")
 
