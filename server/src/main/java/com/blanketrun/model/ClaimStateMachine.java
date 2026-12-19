@@ -18,6 +18,9 @@ public final class ClaimStateMachine {
                 ClaimStatus.EXPIRED));
         ALLOWED.put(ClaimStatus.PICKED_UP, EnumSet.of(
                 ClaimStatus.DELIVERED));
+        ALLOWED.put(ClaimStatus.PICKED_UP, EnumSet.of(
+                ClaimStatus.DELIVERED,
+                ClaimStatus.CANCELLED));
     }
 
     private ClaimStateMachine() {

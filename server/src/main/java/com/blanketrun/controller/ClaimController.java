@@ -2,21 +2,30 @@ package com.blanketrun.controller;
 
 import com.blanketrun.dto.ClaimResponse;
 import com.blanketrun.dto.CreateClaimRequest;
-import com.blanketrun.repository.ClaimRepository;
+import com.blanketrun.exception.ApiError;
+import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.service.ClaimService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.UUID;
 
-
 @RestController
 @RequestMapping("/claims")
+@Tag(name = "Claims")
 public class ClaimController {
-    private static final String DEFAULT_VOLUNTEER = "local-volunteer";
-
 
     private final ClaimService claimService;
 
@@ -24,66 +33,241 @@ public class ClaimController {
         this.claimService = claimService;
     }
 
+    @Operation(
+            summary = "Create a new claim (VOLUNTEER)",
+            description = "Atomically reserves stock at a collection point against an open shelter request. Requires an Idempotency-Key UUID."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "201",
+                    description = "Claim created",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Idempotent replay — existing claim returned",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing/invalid X-Actor-Id or Idempotency-Key, malformed JSON, or validation error",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "OUT_OF_STOCK, NEED_CLOSED, INSUFFICIENT_NEED, or IDEMPOTENCY_KEY_REUSED",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
     @PostMapping
     public ResponseEntity<ClaimResponse> createClaim(
-            @RequestHeader(value = "X-Actor-Id", defaultValue = DEFAULT_VOLUNTEER) String actorId,
+            @Parameter(description = "Volunteer actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId,
+            @Parameter(description = "Unique UUID per claim attempt", required = true)
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
-            @RequestBody CreateClaimRequest request) {
+            @Valid @RequestBody CreateClaimRequest request) {
 
-        UUID idempotencyKey = parseIdempotencyKey(idempotencyKeyHeader);
+        String actor = requireActorId(actorId);
+        UUID idempotencyKey = IdempotencyKeys.parseOrThrow(idempotencyKeyHeader);
+        long reqVersion = request.requestVersion() != null ? request.requestVersion() : 0L;
 
         ClaimService.CreateClaimCommand cmd = new ClaimService.CreateClaimCommand(
-                request.cpId(),
-                request.itemType(),
-                request.shelterId(),
+                request.cpId().trim(),
+                request.itemType().name(),
+                request.shelterId().trim(),
                 request.quantity(),
-                request.requestVersion()
-        );
+                reqVersion);
 
-        ClaimService.CreateClaimResult result = claimService.createClaim(actorId, idempotencyKey, cmd);
+        ClaimService.CreateClaimResult result = claimService.createClaim(actor, idempotencyKey, cmd);
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
-
         return ResponseEntity.status(status).body(ClaimResponse.from(result.claim()));
     }
 
+    @Operation(summary = "List claims for the current volunteer (VOLUNTEER)")
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claims owned by the volunteer",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            array = @ArraySchema(schema = @Schema(implementation = ClaimResponse.class)))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing or blank X-Actor-Id header",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
     @GetMapping("/mine")
     public ResponseEntity<List<ClaimResponse>> getMyClaims(
-            @RequestHeader(value = "X-Actor-Id", defaultValue = DEFAULT_VOLUNTEER) String actorId) {
+            @Parameter(description = "Volunteer actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId) {
         return ResponseEntity.ok(
-                claimService.listByVolunteer(actorId).stream()
+                claimService.listByVolunteer(requireActorId(actorId)).stream()
                         .map(ClaimResponse::from)
                         .toList());
     }
 
+    @Operation(summary = "Get a single claim by ID")
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claim found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "Claim not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
+    @GetMapping("/{claimId}")
+    public ResponseEntity<ClaimResponse> getClaim(@PathVariable String claimId) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.getById(claimId)));
+    }
+
+    @Operation(
+            summary = "Mark a claim as picked up (VOLUNTEER)",
+            description = "Transitions CLAIMED -> PICKED_UP before expiresAt. Idempotent if already PICKED_UP."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claim marked as PICKED_UP",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing or blank X-Actor-Id header",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "FORBIDDEN — actor is not the claim owner",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "Claim not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "CLAIM_EXPIRED or INVALID_TRANSITION",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
     @PostMapping("/{claimId}/pickup")
     public ResponseEntity<ClaimResponse> pickup(
             @PathVariable String claimId,
-            @RequestHeader(value = "X-Actor-Id", defaultValue = DEFAULT_VOLUNTEER) String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.pickup(claimId, actorId)));
+            @Parameter(description = "Volunteer actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.pickup(claimId, requireActorId(actorId))));
     }
 
+    @Operation(
+            summary = "Mark a claim as delivered (VOLUNTEER)",
+            description = "Transitions PICKED_UP -> DELIVERED, updates stock and shelter fulfillment counters, and flips the shelter request to FULFILLED when unfulfilled reaches 0. Idempotent if already DELIVERED."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claim marked as DELIVERED",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing or blank X-Actor-Id header",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "FORBIDDEN — actor is not the claim owner",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "Claim not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "INVALID_TRANSITION or NEED_CHANGED",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
     @PostMapping("/{claimId}/deliver")
     public ResponseEntity<ClaimResponse> deliver(
             @PathVariable String claimId,
-            @RequestHeader(value = "X-Actor-Id", defaultValue = DEFAULT_VOLUNTEER) String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.deliver(claimId, actorId)));
+            @Parameter(description = "Volunteer actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.deliver(claimId, requireActorId(actorId))));
     }
 
+    @Operation(
+            summary = "Cancel a claim and release reserved inventory (VOLUNTEER)",
+            description = "Transitions CLAIMED or PICKED_UP -> CANCELLED and restores stock and shelter remainingNeed. Idempotent if already CANCELLED."
+    )
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "Claim cancelled and inventory released",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ClaimResponse.class))
+            ),
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "Missing or blank X-Actor-Id header",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "FORBIDDEN — actor is not the claim owner",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "Claim not found",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            ),
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "INVALID_TRANSITION (e.g., already DELIVERED)",
+                    content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                            schema = @Schema(implementation = ApiError.class))
+            )
+    })
     @PostMapping("/{claimId}/cancel")
     public ResponseEntity<ClaimResponse> cancel(
             @PathVariable String claimId,
-            @RequestHeader(value = "X-Actor-Id", defaultValue = DEFAULT_VOLUNTEER) String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.cancel(claimId, actorId)));
+            @Parameter(description = "Volunteer actor ID", required = true)
+            @RequestHeader("X-Actor-Id") String actorId) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.cancel(claimId, requireActorId(actorId))));
     }
 
-    private static UUID parseIdempotencyKey(String header) {
-        if (header == null || header.isBlank()) {
-            throw new IllegalArgumentException("Missing required header: Idempotency-Key");
+    private static String requireActorId(String actorId) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("X-Actor-Id header is required");
         }
-        try {
-            return UUID.fromString(header.trim());
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("Invalid Idempotency-Key: must be a valid UUID");
-        }
+        return actorId.trim();
     }
 }

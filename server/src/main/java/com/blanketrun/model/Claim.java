@@ -13,7 +13,7 @@ public class Claim {
     private String itemType;
     private String shelterId;
     private String shelterItemKey;
-    private int quantity;
+    private int qty;
     private ClaimStatus status;
     private long requestVersion;
     private long version;
@@ -44,7 +44,7 @@ public class Claim {
         this.itemType = itemType;
         this.shelterId = shelterId;
         this.shelterItemKey = shelterItemKey;
-        this.quantity = quantity;
+        this.qty = quantity;
         this.status = status;
         this.requestVersion = requestVersion;
         this.version = version;
@@ -96,12 +96,12 @@ public class Claim {
         this.shelterItemKey = shelterItemKey;
     }
 
-    public int getQuantity() {
-        return quantity;
+    public int getQty() {
+        return qty;
     }
 
-    public void setQuantity(int quantity) {
-        this.quantity = quantity;
+    public void setQty(int qty) {
+        this.qty = qty;
     }
 
     @DynamoDbSecondaryPartitionKey(indexNames = "status-expires-index")

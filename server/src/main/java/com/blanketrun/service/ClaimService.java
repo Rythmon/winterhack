@@ -6,9 +6,11 @@ import com.blanketrun.exception.NotFoundException;
 import com.blanketrun.model.Claim;
 import com.blanketrun.model.ClaimStateMachine;
 import com.blanketrun.model.ClaimStatus;
+import com.blanketrun.model.ShelterRequest;
 import com.blanketrun.repository.ClaimRepository;
 import com.blanketrun.repository.IdempotencyRepository;
 import com.blanketrun.repository.IdempotencyRepository.IdempotencyRecord;
+import com.blanketrun.repository.ShelterRequestRepository;
 import com.blanketrun.util.Timestamps;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
@@ -32,12 +34,15 @@ public class ClaimService {
 
     private final ClaimRepository claimRepository;
     private final IdempotencyRepository idempotencyRepository;
+    private final ShelterRequestRepository shelterRequestRepository;
 
     public ClaimService(
             ClaimRepository claimRepository,
-            IdempotencyRepository idempotencyRepository) {
+            IdempotencyRepository idempotencyRepository,
+            ShelterRequestRepository shelterRequestRepository) {
         this.claimRepository = claimRepository;
         this.idempotencyRepository = idempotencyRepository;
+        this.shelterRequestRepository = shelterRequestRepository;
     }
 
     public record CreateClaimCommand(
@@ -99,7 +104,6 @@ public class ClaimService {
         return claimRepository.findByShelterItemKey(shelterId + "#" + itemType);
     }
 
-    // --- 4b State Transitions ---
 
     public Claim pickup(String claimId, String actorId) {
         Claim claim = loadAndCheckOwner(claimId, actorId);
@@ -262,13 +266,27 @@ public class ClaimService {
 
         // 2: ShelterRequest missing, not OPEN, stale requestVersion, or remainingNeed < quantity
         if (isConditionFailed(reasons, ClaimRepository.IDX_SHELTER_REQUEST)) {
+            ShelterRequest current = shelterRequestRepository
+                    .findByKey(cmd.shelterId(), cmd.itemType())
+                    .orElse(null);
+
+            if (current == null || !"OPEN".equals(current.getStatus().name())) {
+                throw new ConflictException(
+                        "NEED_CLOSED",
+                        "Shelter request is closed or does not exist",
+                        Map.of(
+                                "shelterId", cmd.shelterId(),
+                                "itemType", cmd.itemType(),
+                                "status", current == null ? "NOT_FOUND" : current.getStatus().name()));
+            }
+
             throw new ConflictException(
-                    "NEED_CLOSED",
-                    "Shelter request is closed, version mismatch, or insufficient remaining need",
+                    "INSUFFICIENT_NEED",
+                    "Requested quantity exceeds shelter's remaining need",
                     Map.of(
                             "shelterId", cmd.shelterId(),
                             "itemType", cmd.itemType(),
-                            "requestVersion", cmd.requestVersion(),
+                            "remainingNeed", current.getRemainingNeed(),
                             "requestedQuantity", cmd.quantity()));
         }
 

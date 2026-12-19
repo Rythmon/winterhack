@@ -1,38 +1,38 @@
-package com.blanketrun.dto; // adjust to your package
+package com.blanketrun.dto;
 
 import com.blanketrun.model.Claim;
 import com.blanketrun.model.ClaimStatus;
+import com.blanketrun.model.ItemType;
+import com.blanketrun.util.Timestamps;
+
+import java.time.Instant;
 
 public record ClaimResponse(
         String claimId,
         String cpId,
-        String itemType,
+        ItemType itemType,
         String shelterId,
-        String shelterItemKey,
         int quantity,
         ClaimStatus status,
         long requestVersion,
-        long version,
         String volunteerId,
         String createdAt,
         String updatedAt,
-        long expiresAt
+        String expiresAt
 ) {
     public static ClaimResponse from(Claim c) {
         return new ClaimResponse(
                 c.getClaimId(),
                 c.getCpId(),
-                c.getItemType(),
+                ItemType.valueOf(c.getItemType()),
                 c.getShelterId(),
-                c.getShelterItemKey(),
-                c.getQuantity(),
+                c.getQty(),
                 c.getStatus(),
                 c.getRequestVersion(),
-                c.getVersion(),
                 c.getVolunteerId(),
                 c.getCreatedAt(),
                 c.getUpdatedAt(),
-                c.getExpiresAt()
+                Timestamps.format(Instant.ofEpochSecond(c.getExpiresAt()))
         );
     }
 }

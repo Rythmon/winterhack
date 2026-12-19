@@ -117,6 +117,16 @@ class ClaimLifecycleIntegrationTest {
 
         assertStockInvariants(cpId, ITEM_TYPE, 0, 0, 10, 10);
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 10, 0, 0, 0, "FULFILLED");
+
+        mvc.perform(get("/claims/{id}", claimId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.claimId").value(claimId))
+                .andExpect(jsonPath("$.status").value(ClaimStatus.DELIVERED.name()));
+
+        mvc.perform(get("/claims/{id}", UUID.randomUUID()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
     }
 
     // 2. Out of stock -> 409 OUT_OF_STOCK
@@ -255,8 +265,9 @@ class ClaimLifecycleIntegrationTest {
     }
 
     // 8. Cancel after pickup -> rejected with 409 INVALID_TRANSITION
+    // 8. Cancel after pickup -> 200 CANCELLED (returned to hub), releases stock & need; cancel after deliver -> 409
     @Test
-    void cancel_afterPickup_returns409InvalidTransition() throws Exception {
+    void cancel_afterPickup_releasesStockAndNeed_andCancelAfterDeliverRejected() throws Exception {
         String cpId = "cp-" + UUID.randomUUID();
         String shelterId = "shelter-" + UUID.randomUUID();
         seedFixtures(cpId, shelterId);
@@ -264,15 +275,34 @@ class ClaimLifecycleIntegrationTest {
         donate(cpId, ITEM_TYPE, 10, "coord-1");
         long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
 
-        JsonNode claim = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion)
+        // Pickup then cancel -> 200, stock and need restored
+        JsonNode claim1 = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion)
                 .andExpect(status().isCreated())
                 .andReturnJson();
-        String claimId = claim.get("claimId").asText();
+        String claimId1 = claim1.get("claimId").asText();
 
-        mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/pickup", claimId1).header("X-Actor-Id", "vol-1"))
                 .andExpect(status().isOk());
 
-        mvc.perform(post("/claims/{id}/cancel", claimId).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/cancel", claimId1).header("X-Actor-Id", "vol-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(ClaimStatus.CANCELLED.name()));
+
+        assertStockInvariants(cpId, ITEM_TYPE, 10, 0, 0, 10);
+        assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 0, 10, 10, "OPEN");
+
+        // Pickup + deliver then cancel -> 409 INVALID_TRANSITION
+        JsonNode claim2 = createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion)
+                .andExpect(status().isCreated())
+                .andReturnJson();
+        String claimId2 = claim2.get("claimId").asText();
+
+        mvc.perform(post("/claims/{id}/pickup", claimId2).header("X-Actor-Id", "vol-1"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/claims/{id}/deliver", claimId2).header("X-Actor-Id", "vol-1"))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/claims/{id}/cancel", claimId2).header("X-Actor-Id", "vol-1"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_TRANSITION"));
     }
@@ -299,6 +329,120 @@ class ClaimLifecycleIntegrationTest {
         mvc.perform(post("/claims/{id}/cancel", claimId).header("X-Actor-Id", "vol-intruder"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    // 10. Two sequential claims on one request using the same requestVersion both succeed
+    @Test
+    void claim_twoSequentialClaimsWithSameRequestVersion_bothSucceed() throws Exception {
+        String cpId = "cp-" + UUID.randomUUID();
+        String shelterId = "shelter-" + UUID.randomUUID();
+        seedFixtures(cpId, shelterId);
+
+        donate(cpId, ITEM_TYPE, 10, "coord-1");
+        long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 10);
+
+        createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.quantity").value(4));
+
+        createClaim("vol-2", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 3, reqVersion)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.quantity").value(3));
+
+        assertStockInvariants(cpId, ITEM_TYPE, 3, 7, 0, 10);
+        assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 7, 3, 10, "OPEN");
+
+        // ShelterRequest version must still be unchanged
+        ShelterRequest req = shelterRequestRepository.findByKey(shelterId, ITEM_TYPE).orElseThrow();
+        assertThat(req.getVersion()).isEqualTo(reqVersion);
+    }
+
+    @Test
+    void createClaim_withInvalidInput_returns400() throws Exception {
+        // Unknown ItemType -> 400 INVALID_REQUEST_BODY (not 409 OUT_OF_STOCK)
+        String badEnum = mapper.writeValueAsString(Map.of(
+                "cpId", "cp-1",
+                "itemType", "FOO",
+                "shelterId", "sh-1",
+                "quantity", 1));
+        mvc.perform(post("/claims")
+                        .header("X-Actor-Id", "vol-1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badEnum))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST_BODY"));
+
+        // Constraint violation -> 400 VALIDATION_ERROR with field details
+        String badQty = mapper.writeValueAsString(Map.of(
+                "cpId", "",
+                "itemType", "BLANKET",
+                "shelterId", "sh-1",
+                "quantity", 0));
+        mvc.perform(post("/claims")
+                        .header("X-Actor-Id", "vol-1")
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(badQty))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.details.cpId").exists())
+                .andExpect(jsonPath("$.details.quantity").exists());
+    }
+
+    @Test
+    void claims_withoutActorIdHeader_returns400() throws Exception {
+        mvc.perform(get("/claims/mine"))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(get("/claims/mine").header("X-Actor-Id", "   "))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void missingOrInvalidIdempotencyKey_returnsConsistentCodesOnClaimsAndDonations() throws Exception {
+        String claimBody = mapper.writeValueAsString(Map.of(
+                "cpId", "cp-1", "itemType", "BLANKET", "shelterId", "sh-1", "quantity", 1));
+        String donationBody = mapper.writeValueAsString(Map.of(
+                "itemType", "BLANKET", "qty", 1));
+
+        // Missing -> IDEMPOTENCY_KEY_REQUIRED
+        mvc.perform(post("/claims").header("X-Actor-Id", "vol-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(claimBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REQUIRED"));
+
+        mvc.perform(post("/collection-points/cp-1/donations").header("X-Actor-Id", "coord-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(donationBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REQUIRED"));
+
+        // Non-UUID -> INVALID_IDEMPOTENCY_KEY
+        mvc.perform(post("/claims").header("X-Actor-Id", "vol-1").header("Idempotency-Key", "not-a-uuid")
+                        .contentType(MediaType.APPLICATION_JSON).content(claimBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
+
+        mvc.perform(post("/collection-points/cp-1/donations").header("X-Actor-Id", "coord-1").header("Idempotency-Key", "not-a-uuid")
+                        .contentType(MediaType.APPLICATION_JSON).content(donationBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
+    }
+
+    @Test
+    void claim_whenExceedsRemainingNeed_returns409InsufficientNeed() throws Exception {
+        String cpId = "cp-" + UUID.randomUUID();
+        String shelterId = "shelter-" + UUID.randomUUID();
+        seedFixtures(cpId, shelterId);
+
+        donate(cpId, ITEM_TYPE, 10, "coord-1");
+        long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 3);
+
+        createClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 5, reqVersion)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_NEED"))
+                .andExpect(jsonPath("$.details.remainingNeed").value(3))
+                .andExpect(jsonPath("$.details.requestedQuantity").value(5));
     }
 
     // --- Helpers ---

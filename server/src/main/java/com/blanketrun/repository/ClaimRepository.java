@@ -29,14 +29,12 @@ import java.util.Optional;
 @Repository
 public class ClaimRepository {
 
-    // 5-item createClaim transaction indices
     public static final int IDX_IDEMPOTENCY = 0;
     public static final int IDX_STOCK = 1;
     public static final int IDX_SHELTER_REQUEST = 2;
     public static final int IDX_CLAIM = 3;
     public static final int IDX_LEDGER = 4;
 
-    // Transition transaction indices (pickup / deliver / cancel)
     public static final int TX_IDX_CLAIM = 0;
     public static final int TX_IDX_STOCK = 1;
     public static final int TX_IDX_REQUEST = 2;
@@ -65,7 +63,6 @@ public class ClaimRepository {
         this.shelterItemIndex = claimTable.index("shelter-item-index");
     }
 
-    // --- Reads (Enhanced Client) ---
 
     public Optional<Claim> findById(String claimId) {
         Claim item = claimTable.getItem(Key.builder().partitionValue(claimId).build());
@@ -106,7 +103,6 @@ public class ClaimRepository {
                 .toList();
     }
 
-    // --- 5-Item Atomic Claim Creation ---
 
     public void createClaim(
             String scopedKey,
@@ -116,22 +112,25 @@ public class ClaimRepository {
             Instant now) {
 
         String nowIso = Timestamps.format(now);
-        long ttlEpoch = now.getEpochSecond() + IDEMPOTENCY_TTL_SECONDS;
+        long nowEpoch = now.getEpochSecond();
+        long ttlEpoch = nowEpoch + IDEMPOTENCY_TTL_SECONDS;
 
-        // 0: Idempotency record
         TransactWriteItem idempotencyPut = TransactWriteItem.builder()
                 .put(Put.builder()
                         .tableName(tableNames.idempotency())
-                        .conditionExpression("attribute_not_exists(scopedKey)")
                         .item(Map.of(
                                 "scopedKey", s(scopedKey),
                                 "requestHash", s(requestHash),
+                                "actorId", s(actorId),
+                                "claimId", s(claim.getClaimId()),
                                 "createdAt", s(nowIso),
                                 "ttl", n(ttlEpoch)))
+                        .conditionExpression("attribute_not_exists(scopedKey) OR #ttl <= :nowEpoch")
+                        .expressionAttributeNames(Map.of("#ttl", "ttl"))
+                        .expressionAttributeValues(Map.of(":nowEpoch", n(nowEpoch)))
                         .build())
                 .build();
 
-        // 1: Stock reservation (available -> reserved, totalDonated unchanged)
         TransactWriteItem stockUpdate = TransactWriteItem.builder()
                 .update(Update.builder()
                         .tableName(tableNames.stock())
@@ -142,32 +141,26 @@ public class ClaimRepository {
                         .conditionExpression("attribute_exists(cpId) AND available >= :qty")
                         .expressionAttributeNames(Map.of("#v", "version"))
                         .expressionAttributeValues(Map.of(
-                                ":qty", n(claim.getQuantity()),
+                                ":qty", n(claim.getQty()),
                                 ":one", n(1)))
                         .build())
                 .build();
 
-        // 2: ShelterRequest reservation (status = OPEN, optimistic lock on requestVersion, enough remainingNeed)
         TransactWriteItem shelterRequestUpdate = TransactWriteItem.builder()
                 .update(Update.builder()
                         .tableName(tableNames.shelterRequests())
                         .key(Map.of(
                                 "shelterId", s(claim.getShelterId()),
                                 "itemType", s(claim.getItemType())))
-                        .updateExpression("SET inTransit = inTransit + :qty, remainingNeed = remainingNeed - :qty, #v = #v + :one")
-                        .conditionExpression("attribute_exists(shelterId) AND #status = :open AND #v = :reqVer AND remainingNeed >= :qty")
-                        .expressionAttributeNames(Map.of(
-                                "#status", "status",
-                                "#v", "version"))
+                        .updateExpression("SET inTransit = inTransit + :qty, remainingNeed = remainingNeed - :qty")
+                        .conditionExpression("attribute_exists(shelterId) AND #status = :open AND remainingNeed >= :qty")
+                        .expressionAttributeNames(Map.of("#status", "status"))
                         .expressionAttributeValues(Map.of(
                                 ":open", s("OPEN"),
-                                ":qty", n(claim.getQuantity()),
-                                ":reqVer", n(claim.getRequestVersion()),
-                                ":one", n(1)))
+                                ":qty", n(claim.getQty())))
                         .build())
                 .build();
 
-        // 3: Claim item
         TransactWriteItem claimPut = TransactWriteItem.builder()
                 .put(Put.builder()
                         .tableName(tableNames.claims())
@@ -178,7 +171,7 @@ public class ClaimRepository {
                                 Map.entry("itemType", s(claim.getItemType())),
                                 Map.entry("shelterId", s(claim.getShelterId())),
                                 Map.entry("shelterItemKey", s(claim.getShelterItemKey())),
-                                Map.entry("quantity", n(claim.getQuantity())),
+                                Map.entry("qty", n(claim.getQty())),
                                 Map.entry("status", s(claim.getStatus().name())),
                                 Map.entry("requestVersion", n(claim.getRequestVersion())),
                                 Map.entry("version", n(claim.getVersion())),
@@ -190,13 +183,12 @@ public class ClaimRepository {
                         .build())
                 .build();
 
-        // 4: StockLedger audit entry
         TransactWriteItem ledgerPut = StockLedgerItems.putItem(
                 tableNames.stockLedger(),
                 claim.getCpId(),
                 claim.getItemType(),
                 LedgerEventType.CLAIMED,
-                claim.getQuantity(),
+                claim.getQty(),
                 actorId,
                 claim.getClaimId(),
                 now);
@@ -211,7 +203,6 @@ public class ClaimRepository {
                 .build());
     }
 
-    // --- 2-Item Pickup Transaction (Claim + Ledger) ---
 
     public void pickupClaim(Claim claim, String actorId, Instant now) {
         String nowIso = Timestamps.format(now);
@@ -238,7 +229,7 @@ public class ClaimRepository {
                 claim.getCpId(),
                 claim.getItemType(),
                 LedgerEventType.PICKED_UP,
-                claim.getQuantity(),
+                claim.getQty(),
                 actorId,
                 claim.getClaimId(),
                 now);
@@ -248,7 +239,6 @@ public class ClaimRepository {
                 .build());
     }
 
-    // --- 4-Item Deliver Transaction (Claim + Stock + ShelterRequest + Ledger) ---
 
     public void deliverClaim(Claim claim, String actorId, Instant now) {
         String nowIso = Timestamps.format(now);
@@ -276,7 +266,7 @@ public class ClaimRepository {
                         .updateExpression("SET reserved = reserved - :qty, delivered = delivered + :qty, #v = #v + :one")
                         .conditionExpression("attribute_exists(cpId) AND reserved >= :qty")
                         .expressionAttributeNames(Map.of("#v", "version"))
-                        .expressionAttributeValues(Map.of(":qty", n(claim.getQuantity()), ":one", n(1)))
+                        .expressionAttributeValues(Map.of(":qty", n(claim.getQty()), ":one", n(1)))
                         .build())
                 .build();
 
@@ -284,10 +274,9 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.shelterRequests())
                         .key(Map.of("shelterId", s(claim.getShelterId()), "itemType", s(claim.getItemType())))
-                        .updateExpression("SET inTransit = inTransit - :qty, fulfilled = fulfilled + :qty, unfulfilled = unfulfilled - :qty, #v = #v + :one")
+                        .updateExpression("SET inTransit = inTransit - :qty, fulfilled = fulfilled + :qty, unfulfilled = unfulfilled - :qty")
                         .conditionExpression("attribute_exists(shelterId) AND unfulfilled >= :qty AND inTransit >= :qty")
-                        .expressionAttributeNames(Map.of("#v", "version"))
-                        .expressionAttributeValues(Map.of(":qty", n(claim.getQuantity()), ":one", n(1)))
+                        .expressionAttributeValues(Map.of(":qty", n(claim.getQty())))
                         .build())
                 .build();
 
@@ -296,7 +285,7 @@ public class ClaimRepository {
                 claim.getCpId(),
                 claim.getItemType(),
                 LedgerEventType.DELIVERED,
-                claim.getQuantity(),
+                claim.getQty(),
                 actorId,
                 claim.getClaimId(),
                 now);
@@ -306,28 +295,24 @@ public class ClaimRepository {
                 .build());
     }
 
-    // --- Separate Conditional Update to Flip ShelterRequest to FULFILLED ---
 
     public void tryMarkRequestFulfilled(String shelterId, String itemType) {
         try {
             dynamoDbClient.updateItem(UpdateItemRequest.builder()
                     .tableName(tableNames.shelterRequests())
                     .key(Map.of("shelterId", s(shelterId), "itemType", s(itemType)))
-                    .updateExpression("SET #status = :fulfilled, #v = #v + :one")
+                    .updateExpression("SET #status = :fulfilled")
                     .conditionExpression("attribute_exists(shelterId) AND #status = :open AND unfulfilled = :zero")
-                    .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
+                    .expressionAttributeNames(Map.of("#status", "status"))
                     .expressionAttributeValues(Map.of(
                             ":fulfilled", s("FULFILLED"),
                             ":open", s("OPEN"),
-                            ":zero", n(0),
-                            ":one", n(1)))
+                            ":zero", n(0)))
                     .build());
         } catch (ConditionalCheckFailedException ignored) {
-            // Still has unfulfilled > 0 or already flipped to FULFILLED
         }
     }
 
-    // --- 4-Item Cancel Transaction (only before pickup: CLAIMED -> CANCELLED) ---
 
     public void cancelClaim(Claim claim, String actorId, Instant now) {
         String nowIso = Timestamps.format(now);
@@ -337,11 +322,12 @@ public class ClaimRepository {
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
                         .updateExpression("SET #status = :cancelled, updatedAt = :now, #v = #v + :one")
-                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status = :claimed")
+                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status IN (:claimed, :pickedUp)")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":cancelled", s(ClaimStatus.CANCELLED.name()),
                                 ":claimed", s(ClaimStatus.CLAIMED.name()),
+                                ":pickedUp", s(ClaimStatus.PICKED_UP.name()),
                                 ":actor", s(actorId),
                                 ":now", s(nowIso),
                                 ":one", n(1)))
@@ -355,7 +341,7 @@ public class ClaimRepository {
                         .updateExpression("SET reserved = reserved - :qty, available = available + :qty, #v = #v + :one")
                         .conditionExpression("attribute_exists(cpId) AND reserved >= :qty")
                         .expressionAttributeNames(Map.of("#v", "version"))
-                        .expressionAttributeValues(Map.of(":qty", n(claim.getQuantity()), ":one", n(1)))
+                        .expressionAttributeValues(Map.of(":qty", n(claim.getQty()), ":one", n(1)))
                         .build())
                 .build();
 
@@ -363,10 +349,9 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.shelterRequests())
                         .key(Map.of("shelterId", s(claim.getShelterId()), "itemType", s(claim.getItemType())))
-                        .updateExpression("SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty, #v = #v + :one")
+                        .updateExpression("SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty")
                         .conditionExpression("attribute_exists(shelterId) AND inTransit >= :qty")
-                        .expressionAttributeNames(Map.of("#v", "version"))
-                        .expressionAttributeValues(Map.of(":qty", n(claim.getQuantity()), ":one", n(1)))
+                        .expressionAttributeValues(Map.of(":qty", n(claim.getQty())))
                         .build())
                 .build();
 
@@ -375,7 +360,7 @@ public class ClaimRepository {
                 claim.getCpId(),
                 claim.getItemType(),
                 LedgerEventType.RELEASED,
-                claim.getQuantity(),
+                claim.getQty(),
                 actorId,
                 claim.getClaimId(),
                 now);
