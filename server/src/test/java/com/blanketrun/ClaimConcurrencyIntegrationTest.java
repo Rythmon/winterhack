@@ -1,0 +1,169 @@
+package com.blanketrun;
+
+import com.blanketrun.config.TableNames;
+import com.blanketrun.model.ShelterRequest;
+import com.blanketrun.model.Stock;
+import com.blanketrun.repository.ShelterRequestRepository;
+import com.blanketrun.repository.StockRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class ClaimConcurrencyIntegrationTest {
+
+    private static final String ITEM_TYPE = "BLANKET";
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+    @Autowired StockRepository stockRepository;
+    @Autowired ShelterRequestRepository shelterRequestRepository;
+    @Autowired DynamoDbClient dynamoDbClient;
+    @Autowired TableNames tableNames;
+
+    @Test
+    void twentyParallelClaimsOnFiveUnits_exactlyFiveSucceedAndInvariantsHold() throws Exception {
+        String cpId = "cp-" + UUID.randomUUID();
+        String shelterId = "shelter-" + UUID.randomUUID();
+        seedFixtures(cpId, shelterId);
+
+        // Seed 5 units of stock and a shelter need of 20
+        donate(cpId, ITEM_TYPE, 5, "coord-1");
+        long reqVersion = upsertNeed(shelterId, ITEM_TYPE, 20);
+
+        int threads = 20;
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+
+        List<Future<ClaimOutcome>> futures = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            final String volunteerId = "vol-" + i;
+            futures.add(pool.submit(() -> {
+                ready.countDown();
+                start.await();
+
+                String body = mapper.writeValueAsString(Map.of(
+                        "cpId", cpId,
+                        "itemType", ITEM_TYPE,
+                        "shelterId", shelterId,
+                        "quantity", 1,
+                        "requestVersion", reqVersion));
+
+                MvcResult res = mvc.perform(post("/claims")
+                                .header("X-Actor-Id", volunteerId)
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                        .andReturn();
+
+                int statusCode = res.getResponse().getStatus();
+                String code = statusCode == 201
+                        ? "CREATED"
+                        : mapper.readTree(res.getResponse().getContentAsString()).path("code").asText();
+                return new ClaimOutcome(statusCode, code);
+            }));
+        }
+
+        ready.await();
+        start.countDown();
+
+        List<ClaimOutcome> outcomes = new ArrayList<>();
+        for (Future<ClaimOutcome> f : futures) {
+            outcomes.add(f.get());
+        }
+        pool.shutdown();
+
+        long succeeded = outcomes.stream().filter(o -> o.status() == 201).count();
+        long outOfStock = outcomes.stream()
+                .filter(o -> o.status() == 409 && "OUT_OF_STOCK".equals(o.code()))
+                .count();
+        long txConflicts = outcomes.stream()
+                .filter(o -> o.status() != 201 && !(o.status() == 409 && "OUT_OF_STOCK".equals(o.code())))
+                .count();
+
+        // Exactly 5 succeed; zero overselling; no unexpected errors
+        assertThat(succeeded).isEqualTo(5);
+        assertThat(outOfStock + txConflicts).isEqualTo(15);
+        assertThat(txConflicts)
+                .as("Unexpected non-OUT_OF_STOCK failures: %s", outcomes)
+                .isZero();
+
+        // Stock invariants: 0 available, 5 reserved, 0 delivered, 5 totalDonated
+        Stock stock = stockRepository.findByKey(cpId, ITEM_TYPE).orElseThrow();
+        assertThat(stock.getAvailable()).isEqualTo(0);
+        assertThat(stock.getReserved()).isEqualTo(5);
+        assertThat(stock.getDelivered()).isEqualTo(0);
+        assertThat(stock.getTotalDonated()).isEqualTo(5);
+
+        // ShelterRequest invariants: 5 inTransit, 15 remainingNeed, 20 unfulfilled, version unchanged
+        ShelterRequest req = shelterRequestRepository.findByKey(shelterId, ITEM_TYPE).orElseThrow();
+        assertThat(req.getInTransit()).isEqualTo(5);
+        assertThat(req.getRemainingNeed()).isEqualTo(15);
+        assertThat(req.getUnfulfilled()).isEqualTo(20);
+        assertThat(req.getVersion()).isEqualTo(reqVersion);
+    }
+
+    private record ClaimOutcome(int status, String code) {}
+
+    private void seedFixtures(String cpId, String shelterId) {
+        dynamoDbClient.putItem(PutItemRequest.builder()
+                .tableName(tableNames.collectionPoints())
+                .item(Map.of(
+                        "cpId", AttributeValue.fromS(cpId),
+                        "name", AttributeValue.fromS("Test CP " + cpId),
+                        "active", AttributeValue.fromBool(true)))
+                .build());
+
+        dynamoDbClient.putItem(PutItemRequest.builder()
+                .tableName(tableNames.shelters())
+                .item(Map.of(
+                        "shelterId", AttributeValue.fromS(shelterId),
+                        "name", AttributeValue.fromS("Test Shelter " + shelterId),
+                        "active", AttributeValue.fromBool(true)))
+                .build());
+    }
+
+    private void donate(String cpId, String itemType, int qty, String actorId) throws Exception {
+        String body = mapper.writeValueAsString(Map.of("itemType", itemType, "qty", qty));
+        mvc.perform(post("/collection-points/{cpId}/donations", cpId)
+                        .header("X-Actor-Id", actorId)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated());
+    }
+
+    private long upsertNeed(String shelterId, String itemType, int needed) throws Exception {
+        String body = mapper.writeValueAsString(Map.of("itemType", itemType, "needed", needed));
+        MvcResult res = mvc.perform(put("/shelters/{shelterId}/requests", shelterId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andReturn();
+        return mapper.readTree(res.getResponse().getContentAsString()).get("version").asLong();
+    }
+}

@@ -3,26 +3,24 @@ package com.blanketrun.controller;
 import com.blanketrun.dto.CollectionPointResponse;
 import com.blanketrun.dto.DonationRequest;
 import com.blanketrun.dto.StockItemResponse;
+import com.blanketrun.exception.ApiError;
+import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.service.CollectionPointService;
 import com.blanketrun.service.StockService;
-
-import com.blanketrun.exception.ApiError;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
-import java.util.UUID;
-
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/collection-points")
@@ -54,7 +52,6 @@ public class CollectionPointController {
     public List<StockItemResponse> getStock(@PathVariable String cpId) {
         return stockService.getStockForCollectionPoint(cpId);
     }
-
 
     @Operation(
             summary = "Record a new donation at a collection point (COORDINATOR)",
@@ -91,27 +88,20 @@ public class CollectionPointController {
                     content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                             schema = @Schema(implementation = ApiError.class))
             )
-    })    @PostMapping("/{cpId}/donations")
+    })
+    @PostMapping("/{cpId}/donations")
     public ResponseEntity<StockItemResponse> addDonation(
             @PathVariable String cpId,
             @Valid @RequestBody DonationRequest request,
             @RequestHeader(value = "X-Actor-Id", defaultValue = "local-coordinator") String actorId,
             @Parameter(description = "Unique UUID per donation attempt", required = true)
-            @RequestHeader("Idempotency-Key") String idempotencyKey) {
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
 
-        String normalizedKey = parseIdempotencyKey(idempotencyKey);
+        String normalizedKey = IdempotencyKeys.parseOrThrow(idempotencyKey).toString();
 
-        StockService.DonationResult result=stockService.addDonation(cpId,request,actorId,normalizedKey);
+        StockService.DonationResult result = stockService.addDonation(cpId, request, actorId, normalizedKey);
 
         HttpStatus status = result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
         return ResponseEntity.status(status).body(result.stock());
     }
-    private String parseIdempotencyKey(String rawKey) {
-        try {
-            return UUID.fromString(rawKey.trim()).toString();
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("Idempotency-Key must be a valid UUID");
-        }
-    }
-
 }

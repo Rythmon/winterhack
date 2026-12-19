@@ -125,7 +125,7 @@ export default function VolunteerPage() {
 
   useEffect(() => {
     let live = true;
-    setMatches(null);
+    const t = setTimeout(() => { if (live) setMatches(null); }, 0);
     api
       .getMatches(lat != null ? { lat, lng, radiusKm: radius } : {})
       .then((d) => live && setMatches(d))
@@ -136,6 +136,7 @@ export default function VolunteerPage() {
       });
     return () => {
       live = false;
+      clearTimeout(t);
     };
   }, [lat, lng, radius]);
 

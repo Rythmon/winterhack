@@ -8,20 +8,20 @@ const STEPS = [
   {
     num: '01',
     icon: 'plus',
-    title: 'Donate at a nearby hub',
-    body: 'Drop off blankets, jackets, sweaters, or shawls and log them to a collection point.',
+    title: 'Donate',
+    body: 'Drop off blankets or jackets at a nearby hub.',
   },
   {
     num: '02',
     icon: 'route',
-    title: 'Match & approve runs',
-    body: 'Volunteers request nearby shelter routes ranked by urgency; managers confirm stock.',
+    title: 'Match',
+    body: 'Volunteers claim urgent routes ranked by distance.',
   },
   {
     num: '03',
     icon: 'building',
-    title: 'Deliver warmth',
-    body: 'Track every bundle from hub pickup to shelter delivery with live DynamoDB updates.',
+    title: 'Deliver',
+    body: 'Shelters receive stock with live tracking.',
   },
 ];
 
@@ -56,25 +56,19 @@ export default function LandingPage({ onDemo }) {
               <small>Winter relief logistics</small>
             </span>
           </div>
-          <nav className="land-nav" aria-label="Landing">
-            <a href="#how-it-works">How it works</a>
-            <button
-              type="button"
-              className="btn btn--sm btn--ink"
-              onClick={() => document.querySelector('#login-card')?.scrollIntoView({ behavior: 'smooth' })}
-            >
-              Sign in
-            </button>
-          </nav>
+          <div className="land-nav">
+            <span className="pill pill--ok">Live network · ap-southeast-2</span>
+          </div>
         </div>
       </header>
 
       <main className="land-main">
         <section className="land-hero">
           <div className="land-copy">
-            <div className="eyebrow">Community care, coordinated</div>
+            <p className="eyebrow">Community care, coordinated</p>
             <h1 className="land-title">
-              Warm clothes. <em>Short journeys.</em>
+              Warm clothes.<br />
+              <em>Short journeys.</em>
             </h1>
             <p className="land-lede">
               Connect donated blankets and winter wear from local collection hubs to shelters that need them most—without waste or guesswork.
@@ -83,11 +77,11 @@ export default function LandingPage({ onDemo }) {
             <div className="land-steps" id="how-it-works">
               {STEPS.map((s) => (
                 <article key={s.num} className="land-step">
-                  <div className="land-step-head">
+                  <div className="land-step-top">
                     <span className="mono land-step-num">{s.num}</span>
-                    <Icon name={s.icon} size={16} />
-                    <strong>{s.title}</strong>
+                    <Icon name={s.icon} size={15} />
                   </div>
+                  <h3>{s.title}</h3>
                   <p>{s.body}</p>
                 </article>
               ))}
@@ -95,15 +89,15 @@ export default function LandingPage({ onDemo }) {
           </div>
 
           <section className="panel land-card" id="login-card" aria-labelledby="login-heading">
-            <div className="panel-head">
+            <div className="land-card-head">
               <div>
-                <div className="eyebrow" style={{ marginBottom: 2 }}>Member access</div>
-                <h2 className="panel-title" id="login-heading">Sign in to Blanket Run</h2>
+                <p className="eyebrow">Member access</p>
+                <h2 className="land-card-title" id="login-heading">Sign in to continue</h2>
               </div>
               <Icon name="user" size={18} />
             </div>
 
-            <form className="panel-body form" onSubmit={submit}>
+            <form className="land-form" onSubmit={submit}>
               {error && (
                 <Banner kind="err" onClose={() => setError('')}>
                   {error}
@@ -149,7 +143,7 @@ export default function LandingPage({ onDemo }) {
                   <button className="btn btn--block" type="button" onClick={onDemo}>
                     Continue with temporary demo
                   </button>
-                  <p className="hint" style={{ textAlign: 'center', marginTop: 8 }}>
+                  <p className="land-demo-hint">
                     Preview Donor, Volunteer, and Inventory Manager views
                   </p>
                 </div>
@@ -158,6 +152,11 @@ export default function LandingPage({ onDemo }) {
           </section>
         </section>
       </main>
+
+      <footer className="land-footer">
+        <span>Blanket Run · Winter relief logistics</span>
+        <span>Donate · Match · Deliver</span>
+      </footer>
     </div>
   );
 }

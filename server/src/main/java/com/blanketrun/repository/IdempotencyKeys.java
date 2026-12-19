@@ -1,15 +1,35 @@
 package com.blanketrun.repository;
 
+import com.blanketrun.exception.BadRequestException;
 import com.blanketrun.model.ItemType;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
-public class IdempotencyKeys {
-    private IdempotencyKeys(){}
+public final class IdempotencyKeys {
+    private IdempotencyKeys() {}
+
+    public static UUID parseOrThrow(String header) {
+        if (header == null || header.isBlank()) {
+            throw new BadRequestException(
+                    "IDEMPOTENCY_KEY_REQUIRED",
+                    "Idempotency-Key header is required",
+                    Map.of("header", "Idempotency-Key"));
+        }
+        try {
+            return UUID.fromString(header.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException(
+                    "INVALID_IDEMPOTENCY_KEY",
+                    "Idempotency-Key must be a valid UUID",
+                    Map.of("header", "Idempotency-Key"));
+        }
+    }
 
     public static String donateScopedKey(String actorId, String idempotencyKey) {
         return "DONATE#" + Objects.requireNonNull(actorId) + "#" + Objects.requireNonNull(idempotencyKey);
@@ -25,5 +45,4 @@ public class IdempotencyKeys {
             throw new IllegalStateException("SHA-256 not available", e);
         }
     }
-
 }
