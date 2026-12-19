@@ -19,11 +19,17 @@ public record DonationRequest(
         String note,
 
         @Size(max = 100, message = "requestId must be 100 characters or fewer")
-        String requestId
+        String requestId,
+        Double latitude,
+        Double longitude
 ) {
 
         public DonationRequest(ItemType itemType, Integer qty, String note) {
-                this(itemType, qty, note, null);
+                this(itemType, qty, note, null, null, null);
+        }
+
+        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId) {
+                this(itemType, qty, note, requestId, null, null);
         }
 
 

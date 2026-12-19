@@ -133,6 +133,8 @@ public class StockService {
         donation.setDonorId(actorId);
         donation.setRequestId(normalizedRequestId);
         donation.setNote(request.note());
+        donation.setLatitude(request.latitude());
+        donation.setLongitude(request.longitude());
         donation.setCreatedAt(Timestamps.format(now));
 
         try {
