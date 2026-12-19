@@ -109,6 +109,85 @@ const claimStatus = (status) => {
   return value;
 };
 
+const INITIAL_RUN_REQUESTS = [
+  {
+    id: 'run-demo-1',
+    itemType: 'BLANKET',
+    quantity: 20,
+    urgency: 5,
+    status: 'PENDING',
+    distanceKm: 1.2,
+    createdAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Aarav Sharma' },
+    collectionPoint: { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330 },
+    shelter: { id: 'sh-1', name: 'Junction Night Shelter', address: 'Near Prayagraj Junction Platform 1', latitude: 25.4448, longitude: 81.8256 },
+  },
+  {
+    id: 'run-demo-2',
+    itemType: 'JACKET_ADULT',
+    quantity: 12,
+    urgency: 4,
+    status: 'PENDING',
+    distanceKm: 4.8,
+    createdAt: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Priya Verma' },
+    collectionPoint: { id: 'cp-2', name: 'Teliyarganj Campus Drop-off', address: 'MNNIT Gate 1, Teliyarganj, Prayagraj', latitude: 25.4920, longitude: 81.8639 },
+    shelter: { id: 'sh-2', name: 'Sangam Ghat Relief Camp', address: 'Parade Ground, Daraganj, Prayagraj', latitude: 25.4310, longitude: 81.8840 },
+  },
+];
+
+const INITIAL_DONATIONS_INBOX = [
+  {
+    id: 'don-inbox-1',
+    itemType: 'BLANKET',
+    quantity: 15,
+    pickupNote: 'Dropped at front desk by hostel volunteers',
+    status: 'SUBMITTED',
+    createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+    donor: { name: 'Rohan Gupta' },
+    collectionPoint: { id: 'cp-1', name: 'Civil Lines Community Hub' },
+  },
+  {
+    id: 'don-inbox-2',
+    itemType: 'SWEATER_KID',
+    quantity: 10,
+    pickupNote: 'Two sealed bags',
+    status: 'SUBMITTED',
+    createdAt: new Date(Date.now() - 55 * 60 * 1000).toISOString(),
+    donor: { name: 'Meera Nair' },
+    collectionPoint: { id: 'cp-3', name: 'Katra Winter Relief Desk' },
+  },
+];
+
+const INITIAL_DONATION_REQUESTS = [
+  {
+    id: 'vdr-demo-1',
+    itemType: 'BLANKET',
+    quantity: 30,
+    donated: 10,
+    status: 'APPROVED',
+    locality: 'Civil Lines Community Hub',
+    note: 'Night outreach around Subhash Chowk',
+    createdAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Aarav Sharma' },
+    latitude: 25.4530,
+    longitude: 81.8330,
+  },
+  {
+    id: 'vdr-demo-2',
+    itemType: 'SHAWL',
+    quantity: 20,
+    donated: 0,
+    status: 'PENDING',
+    locality: 'Katra Winter Relief Desk',
+    note: 'Needed for elderly residents near Katra market',
+    createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Priya Verma' },
+    latitude: 25.4645,
+    longitude: 81.8520,
+  },
+];
+
 const DEMO_HUBS = [
   { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330, totalStock: 65, stockSummary: { BLANKET: 45, JACKET_ADULT: 20 } },
   { id: 'cp-2', name: 'Teliyarganj Campus Drop-off', address: 'MNNIT Gate 1, Teliyarganj, Prayagraj', latitude: 25.4920, longitude: 81.8639, totalStock: 55, stockSummary: { BLANKET: 30, JACKET_ADULT: 25 } },
@@ -211,7 +290,8 @@ export const api = {
   },
 
   // Donor
-  createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, latitude, longitude, photo }) => {
+  createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, requestId, latitude, longitude, photo }) => {
+    const qty = Number(quantity);
     let res = { status: 'RECEIVED' };
     if (!isDemo()) {
       const donorId = await actorId();
@@ -221,7 +301,12 @@ export const api = {
           'X-Actor-Id': donorId,
           'Idempotency-Key': uuid(),
         },
-        body: JSON.stringify({ itemType, qty: Number(quantity), note: pickupNote || '' }),
+        body: JSON.stringify({
+          itemType,
+          qty,
+          note: pickupNote || '',
+          ...(requestId ? { requestId } : {}),
+        }),
       });
     }
     const points = await api.getCollectionPoints().catch(() => []);
@@ -231,6 +316,7 @@ export const api = {
       itemType,
       quantity: qty,
       pickupNote: pickupNote || '',
+      ...(requestId ? { requestId } : {}),
       latitude: latitude ?? null,
       longitude: longitude ?? null,
       photo: photo || '',
