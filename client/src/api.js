@@ -82,7 +82,90 @@ const readStore = (key, fallback = []) => {
   }
 };
 const writeStore = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const seedOnce = (key, fallback) => {
+  if (localStorage.getItem(key) === null) writeStore(key, fallback);
+  return readStore(key, fallback);
+};
 const isDemo = () => localStorage.getItem('blanket-run-demo') === 'true';
+
+const INITIAL_RUN_REQUESTS = [
+  {
+    id: 'run-demo-1',
+    itemType: 'BLANKET',
+    quantity: 20,
+    urgency: 5,
+    status: 'PENDING',
+    distanceKm: 1.2,
+    createdAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Aarav Sharma' },
+    collectionPoint: { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330 },
+    shelter: { id: 'sh-1', name: 'Junction Night Shelter', address: 'Near Prayagraj Junction Platform 1', latitude: 25.4448, longitude: 81.8256 },
+  },
+  {
+    id: 'run-demo-2',
+    itemType: 'JACKET_ADULT',
+    quantity: 12,
+    urgency: 4,
+    status: 'PENDING',
+    distanceKm: 4.8,
+    createdAt: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Priya Verma' },
+    collectionPoint: { id: 'cp-2', name: 'Teliyarganj Campus Drop-off', address: 'MNNIT Gate 1, Teliyarganj, Prayagraj', latitude: 25.4920, longitude: 81.8639 },
+    shelter: { id: 'sh-2', name: 'Sangam Ghat Relief Camp', address: 'Parade Ground, Daraganj, Prayagraj', latitude: 25.4310, longitude: 81.8840 },
+  },
+];
+
+const INITIAL_DONATIONS_INBOX = [
+  {
+    id: 'don-inbox-1',
+    itemType: 'BLANKET',
+    quantity: 15,
+    pickupNote: 'Dropped at front desk by hostel volunteers',
+    status: 'SUBMITTED',
+    createdAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+    donor: { name: 'Rohan Gupta' },
+    collectionPoint: { id: 'cp-1', name: 'Civil Lines Community Hub' },
+  },
+  {
+    id: 'don-inbox-2',
+    itemType: 'SWEATER_KID',
+    quantity: 10,
+    pickupNote: 'Two sealed bags',
+    status: 'SUBMITTED',
+    createdAt: new Date(Date.now() - 55 * 60 * 1000).toISOString(),
+    donor: { name: 'Meera Nair' },
+    collectionPoint: { id: 'cp-3', name: 'Katra Winter Relief Desk' },
+  },
+];
+
+const INITIAL_DONATION_REQUESTS = [
+  {
+    id: 'vdr-demo-1',
+    itemType: 'BLANKET',
+    quantity: 30,
+    donated: 10,
+    status: 'APPROVED',
+    locality: 'Civil Lines Community Hub',
+    note: 'Night outreach around Subhash Chowk',
+    createdAt: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Aarav Sharma' },
+    latitude: 25.4530,
+    longitude: 81.8330,
+  },
+  {
+    id: 'vdr-demo-2',
+    itemType: 'SHAWL',
+    quantity: 20,
+    donated: 0,
+    status: 'PENDING',
+    locality: 'Katra Winter Relief Desk',
+    note: 'Needed for elderly residents near Katra market',
+    createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+    volunteer: { name: 'Priya Verma' },
+    latitude: 25.4645,
+    longitude: 81.8520,
+  },
+];
 
 const DEMO_HUBS = [
   { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330, totalStock: 65, stockSummary: { BLANKET: 45, JACKET_ADULT: 20 } },
@@ -188,18 +271,21 @@ export const api = {
   // Donor
   createDonation: async ({ collectionPointId, itemType, quantity, pickupNote, requestId }) => {
     const qty = Number(quantity);
-    const res = await request(`/collection-points/${encodeURIComponent(collectionPointId)}/donations`, {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': crypto.randomUUID(),
-      },
-      body: JSON.stringify({
-        itemType,
-        qty,
-        note: pickupNote || '',
-        ...(requestId ? { requestId } : {}),
-      }),
-    });
+    let res = { status: 'RECEIVED' };
+    if (!isDemo()) {
+      res = await request(`/collection-points/${encodeURIComponent(collectionPointId)}/donations`, {
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          itemType,
+          qty,
+          note: pickupNote || '',
+          ...(requestId ? { requestId } : {}),
+        }),
+      });
+    }
     const points = await api.getCollectionPoints().catch(() => []);
     const cp = points.find((p) => String(p.id) === String(collectionPointId)) || { id: collectionPointId, name: collectionPointId };
     const entry = {
@@ -213,9 +299,9 @@ export const api = {
       collectionPoint: cp,
       donor: { name: 'Current Donor' },
     };
-    writeStore('br-my-donations', [entry, ...readStore('br-my-donations')]);
+    writeStore('br-my-donations', [entry, ...seedOnce('br-my-donations', [])]);
     if (requestId) {
-      const updated = readStore('br-donation-requests').map((r) => {
+      const updated = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => {
         if (r.id !== requestId) return r;
         const donated = Number(r.donated || 0) + qty;
         return {
@@ -228,7 +314,7 @@ export const api = {
     }
     return res;
   },
-  getMyDonations: async () => readStore('br-my-donations'),
+  getMyDonations: async () => seedOnce('br-my-donations', []),
 
   // Volunteer-raised donation requests
   createDonationRequest: async ({ locality, itemType, quantity, note, latitude, longitude }) => {
@@ -249,12 +335,12 @@ export const api = {
       latitude: latitude ?? null,
       longitude: longitude ?? null,
     };
-    writeStore('br-donation-requests', [entry, ...readStore('br-donation-requests')]);
+    writeStore('br-donation-requests', [entry, ...seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS)]);
     return entry;
   },
-  getMyDonationRequests: async () => readStore('br-donation-requests'),
+  getMyDonationRequests: async () => seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS),
   getNearbyDonationRequests: async ({ lat, lng, radiusKm } = {}) => {
-    const approved = readStore('br-donation-requests').filter((r) => r.status === 'APPROVED');
+    const approved = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'APPROVED');
     return approved
       .map((r) => {
         const distanceKm =
@@ -266,12 +352,12 @@ export const api = {
       .filter((r) => radiusKm == null || r.distanceKm == null || r.distanceKm <= radiusKm)
       .sort((a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9));
   },
-  getDonationRequestsInbox: async () => readStore('br-donation-requests').filter((r) => r.status === 'PENDING'),
+  getDonationRequestsInbox: async () => seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).filter((r) => r.status === 'PENDING'),
   decideDonationRequest: async (id, decision) => {
     const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
     writeStore(
       'br-donation-requests',
-      readStore('br-donation-requests').map((r) => (r.id === id ? { ...r, status: nextStatus } : r)),
+      seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => (r.id === id ? { ...r, status: nextStatus } : r)),
     );
     return { ok: true, status: nextStatus };
   },
@@ -317,29 +403,29 @@ export const api = {
       collectionPoint: match.collectionPoint,
       shelter: match.shelter,
     };
-    writeStore('br-my-runs', [run, ...readStore('br-my-runs')]);
-    writeStore('br-run-requests', [run, ...readStore('br-run-requests')]);
+    writeStore('br-my-runs', [run, ...seedOnce('br-my-runs', INITIAL_RUN_REQUESTS)]);
+    writeStore('br-run-requests', [run, ...seedOnce('br-run-requests', INITIAL_RUN_REQUESTS)]);
     return run;
   },
-  getMyRuns: async () => readStore('br-my-runs'),
+  getMyRuns: async () => seedOnce('br-my-runs', INITIAL_RUN_REQUESTS),
   updateRun: async (id, status) => {
     const update = (arr) => arr.map((r) => (r.id === id ? { ...r, status } : r));
-    writeStore('br-my-runs', update(readStore('br-my-runs')));
-    writeStore('br-run-requests', update(readStore('br-run-requests')));
+    writeStore('br-my-runs', update(seedOnce('br-my-runs', INITIAL_RUN_REQUESTS)));
+    writeStore('br-run-requests', update(seedOnce('br-run-requests', INITIAL_RUN_REQUESTS)));
     return { ok: true };
   },
 
   // Manager inbox & run approvals
-  getDonationsInbox: async () => readStore('br-donations-inbox'),
+  getDonationsInbox: async () => seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX),
   confirmDonation: async (id) => {
-    writeStore('br-donations-inbox', readStore('br-donations-inbox').filter((d) => d.id !== id));
+    writeStore('br-donations-inbox', seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX).filter((d) => d.id !== id));
     return { ok: true };
   },
-  getRunRequests: async () => readStore('br-run-requests').filter((r) => r.status === 'PENDING'),
+  getRunRequests: async () => seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.status === 'PENDING'),
   decideRunRequest: async (id, decision) => {
     const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
-    writeStore('br-run-requests', readStore('br-run-requests').filter((r) => r.id !== id));
-    writeStore('br-my-runs', readStore('br-my-runs').map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
+    writeStore('br-run-requests', seedOnce('br-run-requests', INITIAL_RUN_REQUESTS).filter((r) => r.id !== id));
+    writeStore('br-my-runs', seedOnce('br-my-runs', INITIAL_RUN_REQUESTS).map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
     return { ok: true };
   },
 };
