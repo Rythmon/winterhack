@@ -139,32 +139,39 @@ def _handle_dynamo_stream(
 
     results: List[Dict[str, Any]] = []
     affected_clusters: Set[str] = set()
+    batch_item_failures: List[Dict[str, str]] = []
 
     for rec in records:
-        if not _should_process_stream_record(rec):
-            continue
-        new_img = rec.get("dynamodb", {}).get("NewImage") or {}
-        target = _shelter_from_ddb_image(new_img)
-        if not target.shelter_id:
-            continue
-        prev_cluster = target.cluster_id
-        shelter_index[target.shelter_id] = target
-        outcome = assign_cluster_for_shelter(
-            target=target,
-            existing_shelters=list(shelter_index.values()),
-            config=cfg,
-        )
-        if outcome.changed:
-            repo.update_shelter_cluster(
-                shelter_id=target.shelter_id,
-                cluster_id=outcome.cluster_id,
-                assigned_at=utc_now_iso(),
+        seq = (rec.get("dynamodb") or {}).get("SequenceNumber") or rec.get("eventID")
+        try:
+            if not _should_process_stream_record(rec):
+                continue
+            new_img = rec.get("dynamodb", {}).get("NewImage") or {}
+            target = _shelter_from_ddb_image(new_img)
+            if not target.shelter_id:
+                continue
+            prev_cluster = target.cluster_id
+            shelter_index[target.shelter_id] = target
+            outcome = assign_cluster_for_shelter(
+                target=target,
+                existing_shelters=list(shelter_index.values()),
+                config=cfg,
             )
-            target.cluster_id = outcome.cluster_id
-        affected_clusters.add(outcome.cluster_id)
-        if prev_cluster:
-            affected_clusters.add(prev_cluster)
-        results.append(outcome.to_dict())
+            if outcome.changed:
+                repo.update_shelter_cluster(
+                    shelter_id=target.shelter_id,
+                    cluster_id=outcome.cluster_id,
+                    assigned_at=utc_now_iso(),
+                )
+                target.cluster_id = outcome.cluster_id
+            affected_clusters.add(outcome.cluster_id)
+            if prev_cluster:
+                affected_clusters.add(prev_cluster)
+            results.append(outcome.to_dict())
+        except Exception as exc:
+            logger.exception("Failed processing shelter stream record seq=%s: %s", seq, exc)
+            if seq:
+                batch_item_failures.append({"itemIdentifier": str(seq)})
 
     cache_refreshed = _refresh_route_cache_for_clusters(
         repo=repo,
@@ -176,6 +183,7 @@ def _handle_dynamo_stream(
         "processed": len(results),
         "routeCacheEntriesRefreshed": cache_refreshed,
         "assignments": results,
+        "batchItemFailures": batch_item_failures,
     }
 
 

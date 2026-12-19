@@ -81,7 +81,7 @@ export default function ShelterNeedsPage() {
               {shelters.map((s) => (
                 <li key={s.id}>
                   <button type="button" className="select-row" aria-current={String(s.id) === String(selId)} onClick={() => { setSelId(s.id); setView('detail'); setNotice(null); }}>
-                    <span className="row-main"><span className="row-title">{s.name}</span><span className="row-sub">{s.address}</span></span>
+                    <span className="row-main"><span className="row-title">{s.name}</span><span className="row-sub">{s.address}{s.clusterId ? ` \u00b7 Cluster ${s.clusterId}` : ''}</span></span>
                     {s.urgency != null && <span className="row-end"><Urgency level={s.urgency} /></span>}
                   </button>
                 </li>
@@ -94,7 +94,7 @@ export default function ShelterNeedsPage() {
           <button type="button" className="btn btn--ghost btn--sm back-btn" onClick={() => setView('list')}><Icon name="back" size={15} /> All shelters</button>
           {!sel ? <Empty title="Select a shelter">Choose a shelter to see and edit its requests.</Empty> : (
             <>
-              <div className="panel-head"><div><h2 className="panel-title">{sel.name}</h2><div className="row-sub">{sel.address}</div></div></div>
+              <div className="panel-head"><div><h2 className="panel-title">{sel.name}</h2><div className="row-sub">{sel.address}{sel.clusterId ? ` \u00b7 Cluster ${sel.clusterId}` : ' \u00b7 Unclustered'}</div></div></div>
               {!needs ? <SkeletonRows count={3} /> : needs.length === 0 ? <Empty title="No requests yet">Add the first one below.</Empty> : (
                 <ul className="needs">
                   {needs.map((n) => {

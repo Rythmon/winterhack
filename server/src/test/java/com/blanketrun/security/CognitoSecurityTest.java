@@ -102,7 +102,7 @@ class CognitoSecurityTest {
     @Test
     void isolatesShelterAccessToOwnShelterId() throws Exception {
         when(shelterService.getById("sh-own"))
-                .thenReturn(new ShelterResponse("sh-own", "Own Shelter", 25.4, 81.8, "Addr", "9999999999", 4, List.of()));
+                .thenReturn(new ShelterResponse("sh-own", "Own Shelter", 25.4, 81.8, "Addr", "9999999999", 4, null, null, List.of()));
 
         mvc.perform(get("/shelters/sh-own")
                         .with(jwt().jwt(tokenWithRole("sh-user", "SHELTER", "sh-own"))
