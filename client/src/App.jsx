@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { api } from './api.js';
 import AppLayout from './AppLayout.jsx';
 import CollectionPointsPage from './CollectionPointsPage.jsx';
@@ -7,6 +7,8 @@ import DashboardPage from './DashboardPage.jsx';
 import DonatePage from './DonatePage.jsx';
 import DonationRequestsPage from './DonationRequestsPage.jsx';
 import DonationsInboxPage from './DonationsInboxPage.jsx';
+import ErrorBoundary from './ErrorBoundary.jsx';
+import ErrorPage from './ErrorPage.jsx';
 import LandingPage from './LandingPage.jsx';
 import MyDonationsPage from './MyDonationsPage.jsx';
 import MyRunsPage from './MyRunsPage.jsx';
@@ -111,7 +113,20 @@ function AppRoutes() {
         <Route path="hubs" element={only(['INVENTORY_MANAGER'], <CollectionPointsPage />)} />
         <Route path="shelters" element={only(['INVENTORY_MANAGER'], <ShelterNeedsPage />)} />
         <Route path="profile" element={<ProfilePage user={user} />} />
-        <Route path="*" element={<Navigate to={ROLE_HOME[role]} replace />} />
+        <Route
+          path="*"
+          element={(
+            <ErrorPage
+              code="404"
+              title="Page not found"
+              message="That page does not exist or may have moved."
+              actionLabel="Go to your home"
+              onAction={() => navigate(ROLE_HOME[role] ?? '/', { replace: true })}
+              secondaryLabel="Go back"
+              onSecondary={() => navigate(-1)}
+            />
+          )}
+        />
       </Route>
     </Routes>
   );
@@ -119,8 +134,10 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <AppRoutes />
-    </BrowserRouter>
+    <ErrorBoundary>
+      <HashRouter>
+        <AppRoutes />
+      </HashRouter>
+    </ErrorBoundary>
   );
 }
