@@ -1,0 +1,320 @@
+package com.blanketrun.service;
+
+import com.blanketrun.exception.ConflictException;
+import com.blanketrun.exception.ForbiddenException;
+import com.blanketrun.exception.NotFoundException;
+import com.blanketrun.model.Claim;
+import com.blanketrun.model.ClaimStateMachine;
+import com.blanketrun.model.ClaimStatus;
+import com.blanketrun.repository.ClaimRepository;
+import com.blanketrun.repository.IdempotencyRepository;
+import com.blanketrun.repository.IdempotencyRepository.IdempotencyRecord;
+import com.blanketrun.util.Timestamps;
+import org.springframework.stereotype.Service;
+import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class ClaimService {
+
+    private static final String CONDITIONAL_CHECK_FAILED = "ConditionalCheckFailed";
+    private static final Duration CLAIM_TTL = Duration.ofMinutes(30);
+
+    private final ClaimRepository claimRepository;
+    private final IdempotencyRepository idempotencyRepository;
+
+    public ClaimService(
+            ClaimRepository claimRepository,
+            IdempotencyRepository idempotencyRepository) {
+        this.claimRepository = claimRepository;
+        this.idempotencyRepository = idempotencyRepository;
+    }
+
+    public record CreateClaimCommand(
+            String cpId,
+            String itemType,
+            String shelterId,
+            int quantity,
+            long requestVersion
+    ) {}
+
+    public record CreateClaimResult(Claim claim, boolean created) {}
+
+    public CreateClaimResult createClaim(String actorId, UUID idempotencyKey, CreateClaimCommand cmd) {
+        validate(actorId, idempotencyKey, cmd);
+
+        String scopedKey = "CLAIM#" + actorId + "#" + idempotencyKey.toString().toLowerCase();
+        String claimId = deterministicClaimId(scopedKey);
+        String requestHash = hashRequest(cmd);
+        Instant now = Instant.now();
+        String nowIso = Timestamps.format(now);
+        long expiresAtEpoch = now.plus(CLAIM_TTL).getEpochSecond();
+
+        Claim claim = new Claim(
+                claimId,
+                cmd.cpId(),
+                cmd.itemType(),
+                cmd.shelterId(),
+                cmd.shelterId() + "#" + cmd.itemType(),
+                cmd.quantity(),
+                ClaimStatus.CLAIMED,
+                cmd.requestVersion(),
+                1L,
+                actorId,
+                nowIso,
+                nowIso,
+                expiresAtEpoch
+        );
+
+        try {
+            claimRepository.createClaim(scopedKey, requestHash, actorId, claim, now);
+            return new CreateClaimResult(claim, true);
+        } catch (TransactionCanceledException ex) {
+            return handleTxCancellation(ex, idempotencyKey, scopedKey, claimId, requestHash, cmd);
+        }
+    }
+
+    public Claim getById(String claimId) {
+        return claimRepository.findById(claimId)
+                .orElseThrow(() -> new NotFoundException(
+                        "Claim not found: " + claimId,
+                        Map.of("claimId", claimId)));
+    }
+
+    public List<Claim> listByVolunteer(String volunteerId) {
+        return claimRepository.findByVolunteerId(volunteerId);
+    }
+
+    public List<Claim> listByShelterItem(String shelterId, String itemType) {
+        return claimRepository.findByShelterItemKey(shelterId + "#" + itemType);
+    }
+
+    // --- 4b State Transitions ---
+
+    public Claim pickup(String claimId, String actorId) {
+        Claim claim = loadAndCheckOwner(claimId, actorId);
+        if (claim.getStatus() == ClaimStatus.PICKED_UP) {
+            return claim;
+        }
+        ClaimStateMachine.assertCanTransition(claim.getStatus(), ClaimStatus.PICKED_UP);
+
+        Instant now = Instant.now();
+        long nowEpoch = now.getEpochSecond();
+        if (nowEpoch > claim.getExpiresAt()) {
+            throw new ConflictException(
+                    "CLAIM_EXPIRED",
+                    "Claim has expired and can no longer be picked up",
+                    Map.of("claimId", claimId, "expiresAt", claim.getExpiresAt()));
+        }
+
+        try {
+            claimRepository.pickupClaim(claim, actorId, now);
+            return claimRepository.findByIdConsistent(claimId).orElse(claim);
+        } catch (TransactionCanceledException ex) {
+            return handleTransitionFailure(ex, claimId, actorId, ClaimStatus.PICKED_UP, nowEpoch);
+        }
+    }
+
+    public Claim deliver(String claimId, String actorId) {
+        Claim claim = loadAndCheckOwner(claimId, actorId);
+        if (claim.getStatus() == ClaimStatus.DELIVERED) {
+            return claim;
+        }
+        ClaimStateMachine.assertCanTransition(claim.getStatus(), ClaimStatus.DELIVERED);
+
+        Instant now = Instant.now();
+        try {
+            claimRepository.deliverClaim(claim, actorId, now);
+            claimRepository.tryMarkRequestFulfilled(claim.getShelterId(), claim.getItemType());
+            return claimRepository.findByIdConsistent(claimId).orElse(claim);
+        } catch (TransactionCanceledException ex) {
+            return handleTransitionFailure(ex, claimId, actorId, ClaimStatus.DELIVERED, now.getEpochSecond());
+        }
+    }
+
+    public Claim cancel(String claimId, String actorId) {
+        Claim claim = loadAndCheckOwner(claimId, actorId);
+        if (claim.getStatus() == ClaimStatus.CANCELLED) {
+            return claim;
+        }
+        ClaimStateMachine.assertCanTransition(claim.getStatus(), ClaimStatus.CANCELLED);
+
+        Instant now = Instant.now();
+        try {
+            claimRepository.cancelClaim(claim, actorId, now);
+            return claimRepository.findByIdConsistent(claimId).orElse(claim);
+        } catch (TransactionCanceledException ex) {
+            return handleTransitionFailure(ex, claimId, actorId, ClaimStatus.CANCELLED, now.getEpochSecond());
+        }
+    }
+
+    private Claim loadAndCheckOwner(String claimId, String actorId) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("X-Actor-Id is required");
+        }
+        Claim claim = claimRepository.findByIdConsistent(claimId)
+                .orElseThrow(() -> new NotFoundException(
+                        "Claim not found: " + claimId,
+                        Map.of("claimId", claimId)));
+        if (!actorId.equals(claim.getVolunteerId())) {
+            throw new ForbiddenException("Only the volunteer who created this claim can modify it");
+        }
+        return claim;
+    }
+
+    private Claim handleTransitionFailure(
+            TransactionCanceledException ex,
+            String claimId,
+            String actorId,
+            ClaimStatus targetStatus,
+            long nowEpoch) {
+
+        Claim fresh = claimRepository.findByIdConsistent(claimId)
+                .orElseThrow(() -> new NotFoundException(
+                        "Claim not found: " + claimId,
+                        Map.of("claimId", claimId)));
+
+        if (!actorId.equals(fresh.getVolunteerId())) {
+            throw new ForbiddenException("Only the volunteer who created this claim can modify it");
+        }
+        if (fresh.getStatus() == targetStatus) {
+            return fresh;
+        }
+
+        List<CancellationReason> reasons = ex.cancellationReasons();
+
+        if (isConditionFailed(reasons, ClaimRepository.TX_IDX_CLAIM)) {
+            if (targetStatus == ClaimStatus.PICKED_UP && nowEpoch > fresh.getExpiresAt()) {
+                throw new ConflictException(
+                        "CLAIM_EXPIRED",
+                        "Claim has expired and can no longer be picked up",
+                        Map.of("claimId", claimId, "expiresAt", fresh.getExpiresAt()));
+            }
+            ClaimStateMachine.assertCanTransition(fresh.getStatus(), targetStatus);
+        }
+
+        if (targetStatus == ClaimStatus.DELIVERED
+                && isConditionFailed(reasons, ClaimRepository.TX_IDX_REQUEST)) {
+            throw new ConflictException(
+                    "NEED_CHANGED",
+                    "Shelter request unfulfilled quantity changed before delivery",
+                    Map.of(
+                            "claimId", claimId,
+                            "shelterId", fresh.getShelterId(),
+                            "itemType", fresh.getItemType()));
+        }
+
+        throw ex;
+    }
+
+    private CreateClaimResult handleTxCancellation(
+            TransactionCanceledException ex,
+            UUID idempotencyKey,
+            String scopedKey,
+            String claimId,
+            String requestHash,
+            CreateClaimCommand cmd) {
+
+        List<CancellationReason> reasons = ex.cancellationReasons();
+
+        // 0: Idempotency key already exists -> replay or 409 payload mismatch
+        if (isConditionFailed(reasons, ClaimRepository.IDX_IDEMPOTENCY)) {
+            IdempotencyRecord existing = idempotencyRepository.findByScopedKey(scopedKey)
+                    .orElseThrow(() -> new ConflictException(
+                            "IDEMPOTENCY_CONFLICT",
+                            "Idempotency key conflict; please retry",
+                            Map.of("idempotencyKey", idempotencyKey.toString())));
+
+            if (!requestHash.equals(existing.requestHash())) {
+                throw new ConflictException(
+                        "IDEMPOTENCY_KEY_REUSED",
+                        "Idempotency-Key was already used with a different request payload",
+                        Map.of("idempotencyKey", idempotencyKey.toString()));
+            }
+
+            Claim replayed = claimRepository.findByIdConsistent(claimId)
+                    .orElseThrow(() -> new NotFoundException(
+                            "Claim not found for idempotency key",
+                            Map.of("claimId", claimId)));
+            return new CreateClaimResult(replayed, false);
+        }
+
+        // 1: Stock missing or available < quantity
+        if (isConditionFailed(reasons, ClaimRepository.IDX_STOCK)) {
+            throw new ConflictException(
+                    "OUT_OF_STOCK",
+                    "Insufficient available stock at collection point",
+                    Map.of(
+                            "cpId", cmd.cpId(),
+                            "itemType", cmd.itemType(),
+                            "requestedQuantity", cmd.quantity()));
+        }
+
+        // 2: ShelterRequest missing, not OPEN, stale requestVersion, or remainingNeed < quantity
+        if (isConditionFailed(reasons, ClaimRepository.IDX_SHELTER_REQUEST)) {
+            throw new ConflictException(
+                    "NEED_CLOSED",
+                    "Shelter request is closed, version mismatch, or insufficient remaining need",
+                    Map.of(
+                            "shelterId", cmd.shelterId(),
+                            "itemType", cmd.itemType(),
+                            "requestVersion", cmd.requestVersion(),
+                            "requestedQuantity", cmd.quantity()));
+        }
+
+        throw ex;
+    }
+
+    private static String deterministicClaimId(String scopedKey) {
+        return UUID.nameUUIDFromBytes(scopedKey.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private static boolean isConditionFailed(List<CancellationReason> reasons, int index) {
+        return reasons != null
+                && index < reasons.size()
+                && CONDITIONAL_CHECK_FAILED.equals(reasons.get(index).code());
+    }
+
+    private static void validate(String actorId, UUID idempotencyKey, CreateClaimCommand cmd) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("X-Actor-Id is required");
+        }
+        if (idempotencyKey == null) {
+            throw new IllegalArgumentException("Idempotency-Key is required");
+        }
+        if (cmd.quantity() <= 0) {
+            throw new IllegalArgumentException("quantity must be greater than 0");
+        }
+        if (cmd.cpId() == null || cmd.cpId().isBlank()
+                || cmd.itemType() == null || cmd.itemType().isBlank()
+                || cmd.shelterId() == null || cmd.shelterId().isBlank()) {
+            throw new IllegalArgumentException("cpId, itemType, and shelterId are required");
+        }
+    }
+
+    private static String hashRequest(CreateClaimCommand cmd) {
+        String canonical = String.join("|",
+                cmd.cpId(),
+                cmd.itemType(),
+                cmd.shelterId(),
+                Integer.toString(cmd.quantity()),
+                Long.toString(cmd.requestVersion()));
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+}
