@@ -68,8 +68,8 @@ function haversineKm(a, b) {
   const x =
     Math.sin(dLat / 2) ** 2 +
     Math.cos((Number(a.latitude) * Math.PI) / 180) *
-      Math.cos((Number(b.latitude) * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2;
+    Math.cos((Number(b.latitude) * Math.PI) / 180) *
+    Math.sin(dLng / 2) ** 2;
   return Math.round(r * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)) * 10) / 10;
 }
 
