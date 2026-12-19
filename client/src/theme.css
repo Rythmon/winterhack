@@ -1001,3 +1001,119 @@ a {
         font-size: 30px
     }
 }
+
+/* Mobile-first dashboard polish */
+@media(max-width:620px){
+    body{overflow-x:hidden}
+    button,a,input,select,textarea{-webkit-tap-highlight-color:transparent}
+
+    .landing-header{height:64px;padding:0 14px}
+    .landing-brand{gap:8px}
+    .landing-brand span{width:34px;height:34px}
+    .landing-brand strong{font-size:11px}
+    .landing-actions{gap:8px}
+    .landing-actions button{height:40px;padding:0 12px;font-size:13px}
+
+    .landing-hero{min-height:auto;display:flex;flex-direction:column}
+    .hero-copy{padding:42px 18px 28px}
+    .hero-copy h1{font-size:48px;line-height:.92;letter-spacing:-.055em;margin:14px 0}
+    .hero-lead{font-size:16px;line-height:1.55}
+    .hero-buttons{display:grid;grid-template-columns:1fr 1fr;margin-top:22px}
+    .button-dark,.button-light{height:46px;padding:0 12px;text-align:center}
+
+    .hero-visual{height:330px;min-height:330px;border-left:0;border-top:1px solid #dadad4}
+    .route-line{width:320px;height:320px;left:-125px;top:20px}
+    .visual-card{width:172px;padding:14px;box-shadow:7px 7px 0 #111}
+    .visual-card span{margin-bottom:18px}
+    .visual-card strong{font-size:15px}
+    .visual-card-one{top:34px;left:7%}
+    .visual-card-two{top:128px;right:-22px}
+    .visual-card-three{bottom:18px;left:24%}
+
+    .mission-strip>p{min-height:0;padding:22px 18px;font-size:24px}
+    .mission-strip article{min-height:112px;padding:20px 18px}
+
+    .login-section{padding:38px 18px 54px}
+    .login-section h2{font-size:38px;margin:8px 0 24px}
+    .login-section form{gap:12px}
+    .login-section input{height:50px;font-size:16px}
+    .role-options{grid-template-columns:1fr}
+    .role-option{height:68px}
+    .login-button,.login-section .demo-button{width:100%!important}
+
+    .dashboard-sidebar{
+        height:72px;
+        padding:7px 8px calc(7px + env(safe-area-inset-bottom));
+        border-top:1px solid #292929;
+        box-shadow:0 -8px 24px rgba(0,0,0,.12)
+    }
+    .dashboard-sidebar nav{
+        display:flex;
+        gap:4px;
+        overflow-x:auto;
+        scrollbar-width:none;
+        width:100%;
+        -webkit-overflow-scrolling:touch
+    }
+    .dashboard-sidebar nav::-webkit-scrollbar{display:none}
+    .side-link{
+        flex:0 0 82px;
+        min-height:58px;
+        height:58px;
+        border:0;
+        border-radius:10px;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        font-size:10px;
+        line-height:1.12;
+        padding:6px;
+        white-space:normal
+    }
+
+    .dashboard-header{height:78px;padding:10px 14px}
+    .dashboard-header>p{max-width:48%;font-size:9px;line-height:1.4}
+    .dashboard-header>div:not(.coin-balance){display:none}
+    .coin-balance{min-width:84px;margin-right:0;padding:8px;text-align:center}
+
+    .dashboard-content{padding:14px 12px 96px}
+    .page-heading{align-items:flex-start;gap:10px;margin-bottom:14px}
+    .page-heading h1{font-size:28px}
+    .page-heading>p:last-child{max-width:110px;text-align:right;font-size:11px}
+
+    .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .metric-card{min-height:96px;padding:14px 12px}
+    .metric-card span{font-size:30px}
+    .metric-card p{font-size:12px}
+
+    .dashboard-grid,.task-grid,.split-page{grid-template-columns:1fr;gap:8px}
+    .panel-header{height:52px;padding:0 12px}
+    .list-row{min-height:72px;padding:12px}
+
+    .wishmaster-balance{min-width:82px;padding:8px 10px}
+    .wishmaster-balance strong{font-size:22px}
+    .task-summary{gap:6px;overflow-x:auto;padding-bottom:2px}
+    .task-summary span{flex:1;min-width:92px;text-align:center;padding:8px 6px}
+    .wishmaster-card{padding:16px}
+    .wishmaster-card h2{font-size:18px}
+    .task-actions{display:grid;grid-template-columns:1.4fr 1fr}
+
+    .listing-layout{grid-template-columns:1fr}
+    .listing-form{padding:16px 12px}
+    .listing-form input,.listing-form select,.listing-form textarea{height:48px;font-size:16px}
+    .listing-form textarea{height:88px}
+    .listing-tabs button{height:48px}
+    .form-grid{grid-template-columns:1fr}
+    .listing-map-column{padding:8px}
+    .listing-map{height:320px}
+    .listing-grid{grid-template-columns:1fr}
+    .listing-card>img,.listing-image-placeholder{height:190px}
+
+    .selection-list{display:flex;overflow-x:auto;padding-bottom:6px}
+    .selection-button{flex:0 0 240px}
+    .detail-card{padding:16px 12px}
+    .stock-row{grid-template-columns:1.25fr 1fr 1fr;height:auto;min-height:62px;padding:10px 0}
+
+    .activity-row{grid-template-columns:34px 1fr;align-items:start;padding:12px}
+    .activity-row time{grid-column:2;margin-top:-4px}
+}
