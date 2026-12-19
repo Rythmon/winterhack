@@ -31,10 +31,54 @@ export default function ShelterNeedsPage() {
     }
   }
 
+  const [communityNeeds, setCommunityNeeds] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('br-community-needs') || '[]'); } catch { return []; }
+  });
+  const [communityForm, setCommunityForm] = useState({ title: '', address: '', itemType: 'BLANKET', quantity: 10, urgency: 3 });
+
+  function saveCommunityNeed(e) {
+    e.preventDefault();
+    const quantity = Number(communityForm.quantity);
+    if (!communityForm.title.trim() || !communityForm.address.trim() || quantity < 1) return;
+    const need = {
+      id: `need-${Date.now()}`,
+      title: communityForm.title.trim(),
+      address: communityForm.address.trim(),
+      itemType: communityForm.itemType,
+      quantity,
+      urgency: Number(communityForm.urgency),
+      fulfilled: false,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [need, ...communityNeeds];
+    setCommunityNeeds(next);
+    localStorage.setItem('br-community-needs', JSON.stringify(next));
+    setCommunityForm({ title: '', address: '', itemType: 'BLANKET', quantity: 10, urgency: 3 });
+    setNotice({ kind: 'ok', text: `Community need raised: ${fmt(quantity)} × ${itemLabel(need.itemType)} at ${need.address}.` });
+  }
+
   return (
     <>
       <PageHead eyebrow="Shelters" title="What each shelter needs" lede="Create or update a shelter's request. Volunteers see these as runs once stock is available." />
       {error && <div style={{ marginBottom: 20 }}><Banner kind="err">{error}</Banner></div>}
+      {notice && <div style={{ marginBottom: 20 }}><Banner kind={notice.kind} onClose={() => setNotice(null)}>{notice.text}</Banner></div>}
+
+      <section className="panel" style={{ marginBottom: 20 }}>
+        <div className="panel-head"><div><h2 className="panel-title">Raise a need at a location</h2><div className="row-sub">Volunteers can add a local shelter or community point that needs inventory.</div></div></div>
+        <form className="panel-body form" onSubmit={saveCommunityNeed}>
+          <div className="form-row">
+            <div className="field"><label className="label" htmlFor="need-title">Shelter or point name</label><input id="need-title" className="input" value={communityForm.title} onChange={(e) => setCommunityForm((f) => ({ ...f, title: e.target.value }))} placeholder="Night shelter near station" required /></div>
+            <div className="field"><label className="label" htmlFor="need-address">Location address</label><input id="need-address" className="input" value={communityForm.address} onChange={(e) => setCommunityForm((f) => ({ ...f, address: e.target.value }))} placeholder="Address or landmark" required /></div>
+          </div>
+          <div className="form-row">
+            <div className="field"><label className="label" htmlFor="need-item">Item needed</label><select id="need-item" className="select" value={communityForm.itemType} onChange={(e) => setCommunityForm((f) => ({ ...f, itemType: e.target.value }))}>{ITEM_TYPES.map((item) => <option key={item} value={item}>{itemLabel(item)}</option>)}</select></div>
+            <div className="field"><label className="label" htmlFor="need-quantity">Quantity needed</label><input id="need-quantity" className="input num" type="number" min="1" value={communityForm.quantity} onChange={(e) => setCommunityForm((f) => ({ ...f, quantity: e.target.value }))} required /></div>
+          </div>
+          <div className="form-actions"><button className="btn btn--primary" type="submit">Raise need</button></div>
+        </form>
+      </section>
+
+      {communityNeeds.length > 0 && <section className="panel" style={{ marginBottom: 20 }}><div className="panel-head"><h2 className="panel-title">Volunteer-raised needs</h2></div><ul className="rows">{communityNeeds.map((need) => <li key={need.id} className="row"><div className="row-main"><div className="row-title">{need.title}</div><div className="row-sub">{need.address} · {need.quantity} × {itemLabel(need.itemType)}</div></div><Urgency level={need.urgency} /></li>)}</ul></section>}
 
       <div className="master" data-view={view}>
         <section className="panel master-list" aria-label="Shelters">
