@@ -1,0 +1,6 @@
+{
+  "action": "RECLUSTER_ALL",
+  "clusterRadiusKm": 5.0,
+  "maxSheltersPerCluster": 8,
+  "dryRun": true
+}

@@ -1,0 +1,4 @@
+{
+  "action": "REFRESH_ROUTE_CACHE",
+  "clusterIds": ["cls-001", "cls-002"]
+}

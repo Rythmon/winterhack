@@ -68,8 +68,8 @@ function haversineKm(a, b) {
   const x =
     Math.sin(dLat / 2) ** 2 +
     Math.cos((Number(a.latitude) * Math.PI) / 180) *
-      Math.cos((Number(b.latitude) * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2;
+    Math.cos((Number(b.latitude) * Math.PI) / 180) *
+    Math.sin(dLng / 2) ** 2;
   return Math.round(r * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)) * 10) / 10;
 }
 
@@ -82,18 +82,72 @@ const readStore = (key, fallback = []) => {
   }
 };
 const writeStore = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const isDemo = () => localStorage.getItem('blanket-run-demo') === 'true';
+
+const DEMO_HUBS = [
+  { id: 'cp-1', name: 'Civil Lines Community Hub', address: '14 MG Marg, Civil Lines, Prayagraj', latitude: 25.4530, longitude: 81.8330, totalStock: 65, stockSummary: { BLANKET: 45, JACKET_ADULT: 20 } },
+  { id: 'cp-2', name: 'Teliyarganj Campus Drop-off', address: 'MNNIT Gate 1, Teliyarganj, Prayagraj', latitude: 25.4920, longitude: 81.8639, totalStock: 55, stockSummary: { BLANKET: 30, JACKET_ADULT: 25 } },
+  { id: 'cp-3', name: 'Katra Winter Relief Desk', address: 'University Road, Katra, Prayagraj', latitude: 25.4645, longitude: 81.8520, totalStock: 15, stockSummary: { BLANKET: 15 } },
+];
+
+const DEMO_SHELTERS = [
+  {
+    id: 'sh-1', name: 'Junction Night Shelter', address: 'Near Prayagraj Junction Platform 1', latitude: 25.4448, longitude: 81.8256, urgency: 5,
+    requests: [{ id: 'BLANKET', itemType: 'BLANKET', needed: 40, fulfilled: 0, remainingNeed: 40, status: 'OPEN', version: 1 }, { id: 'JACKET_ADULT', itemType: 'JACKET_ADULT', needed: 15, fulfilled: 0, remainingNeed: 15, status: 'OPEN', version: 1 }],
+  },
+  {
+    id: 'sh-2', name: 'Sangam Ghat Relief Camp', address: 'Parade Ground, Daraganj, Prayagraj', latitude: 25.4310, longitude: 81.8840, urgency: 4,
+    requests: [{ id: 'BLANKET', itemType: 'BLANKET', needed: 60, fulfilled: 0, remainingNeed: 60, status: 'OPEN', version: 1 }],
+  },
+  {
+    id: 'sh-3', name: 'Naini Rain Basera', address: 'ADA Colony, Naini, Prayagraj', latitude: 25.3880, longitude: 81.8690, urgency: 3,
+    requests: [{ id: 'JACKET_ADULT', itemType: 'JACKET_ADULT', needed: 20, fulfilled: 0, remainingNeed: 20, status: 'OPEN', version: 1 }],
+  },
+];
 
 export const api = {
   // Shared
-  getCollectionPoints: async () => (await request('/collection-points')).map(mapHub),
-  getShelters: async () => (await request('/shelters')).map(mapShelter),
+  getCollectionPoints: async () => {
+    if (isDemo()) return DEMO_HUBS;
+    try {
+      return (await request('/collection-points')).map(mapHub);
+    } catch (err) {
+      if (err.message === 'Unauthorized') return DEMO_HUBS;
+      throw err;
+    }
+  },
+  getShelters: async () => {
+    if (isDemo()) return DEMO_SHELTERS;
+    try {
+      return (await request('/shelters')).map(mapShelter);
+    } catch (err) {
+      if (err.message === 'Unauthorized') return DEMO_SHELTERS;
+      throw err;
+    }
+  },
 
   // Inventory Manager
-  getSummary: () => request('/dashboard'),
-  getOpenNeeds: async () => (await request('/shelters')).map(mapShelter),
-  getHealth: () => request('/health'),
-  getStock: (cpId) => request(`/collection-points/${encodeURIComponent(cpId)}/stock`),
+  getSummary: async () => {
+    if (isDemo()) return { totalDonated: 135, totalAvailable: 135, totalInTransit: 18, totalDelivered: 42, openNeeds: 95 };
+    return request('/dashboard');
+  },
+  getOpenNeeds: async () => {
+    if (isDemo()) return DEMO_SHELTERS;
+    return (await request('/shelters')).map(mapShelter);
+  },
+  getHealth: () => isDemo() ? Promise.resolve({ status: 'UP', profile: 'demo' }) : request('/health'),
+  getStock: (cpId) => {
+    if (isDemo()) {
+      const hub = DEMO_HUBS.find((item) => item.id === cpId) || DEMO_HUBS[0];
+      return Promise.resolve(Object.entries(hub.stockSummary).map(([itemType, available]) => ({ cpId: hub.id, itemType, available, reserved: 0, delivered: 0, totalDonated: available, version: 1 })));
+    }
+    return request(`/collection-points/${encodeURIComponent(cpId)}/stock`);
+  },
   getShelterNeeds: async (shelterId) => {
+    if (isDemo()) {
+      const shelter = DEMO_SHELTERS.find((item) => item.id === shelterId);
+      return shelter?.requests || [];
+    }
     const detail = await request(`/shelters/${encodeURIComponent(shelterId)}`);
     return (detail.requests || []).map((r) => ({
       id: r.itemType,
@@ -106,6 +160,19 @@ export const api = {
     }));
   },
   saveShelterNeed: async (shelterId, { itemType, needed }) => {
+    if (isDemo()) {
+      const shelter = DEMO_SHELTERS.find((item) => item.id === shelterId);
+      if (!shelter) throw new Error('Shelter not found');
+      const existing = shelter.requests.find((request) => request.itemType === itemType);
+      if (existing) {
+        existing.needed = Number(needed);
+        existing.remainingNeed = Math.max(0, Number(needed) - existing.fulfilled);
+        existing.version += 1;
+      } else {
+        shelter.requests.push({ id: itemType, itemType, needed: Number(needed), fulfilled: 0, remainingNeed: Number(needed), status: 'OPEN', version: 1 });
+      }
+      return shelter.requests;
+    }
     const detail = await request(`/shelters/${encodeURIComponent(shelterId)}`);
     const existing = (detail.requests || []).find((r) => r.itemType === itemType);
     return request(`/shelters/${encodeURIComponent(shelterId)}/requests`, {
