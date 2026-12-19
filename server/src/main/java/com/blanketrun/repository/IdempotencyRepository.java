@@ -1,13 +1,15 @@
 package com.blanketrun.repository;
 
-import java.time.Instant;
-import java.util.Map;
-import java.util.Optional;
+import com.blanketrun.config.TableNames;
 import org.springframework.stereotype.Repository;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
-import com.blanketrun.config.TableNames;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.Optional;
+
 @Repository
 public class IdempotencyRepository {
 
@@ -23,8 +25,13 @@ public class IdempotencyRepository {
             String scopedKey,
             String requestHash,
             long ttlEpochSeconds,
-            Instant createdAt
+            Instant createdAt,
+            String donationId
     ) {
+        public IdempotencyRecord(String scopedKey, String requestHash, long ttlEpochSeconds, Instant createdAt) {
+            this(scopedKey, requestHash, ttlEpochSeconds, createdAt, null);
+        }
+
         public boolean isExpired(long nowEpochSeconds) {
             return ttlEpochSeconds < nowEpochSeconds;
         }
@@ -47,7 +54,8 @@ public class IdempotencyRepository {
         Instant createdAt = item.containsKey("createdAt")
                 ? Instant.parse(item.get("createdAt").s())
                 : Instant.EPOCH;
+        String donationId = item.containsKey("donationId") ? item.get("donationId").s() : null;
 
-        return Optional.of(new IdempotencyRecord(scopedKey, hash, ttl, createdAt));
+        return Optional.of(new IdempotencyRecord(scopedKey, hash, ttl, createdAt, donationId));
     }
 }
