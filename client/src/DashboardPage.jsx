@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from './api';
-import { Empty, Icon, PageHead, SkeletonRows, StatusPill, Urgency, fmt, useLoad } from './ui.jsx';
+import { Banner, Empty, Icon, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
 
 const settle = (p, fb) => p.then((v) => v).catch(() => fb);
 
@@ -25,6 +26,23 @@ export default function DashboardPage() {
   const toConfirm = (data?.inbox ?? []).length;
   const toApprove = (data?.requests ?? []).filter((r) => !r.status || ['PENDING', 'REQUESTED'].includes(String(r.status).toUpperCase())).length;
   const toReviewRequests = (data?.donationRequests ?? []).length;
+
+  const [optPlan, setOptPlan] = useState(null);
+  const [optBusy, setOptBusy] = useState(false);
+  const [optError, setOptError] = useState('');
+
+  async function runOptimizer() {
+    setOptBusy(true);
+    setOptError('');
+    try {
+      const result = await api.getOptimizerPlan({});
+      setOptPlan(result);
+    } catch (err) {
+      setOptError(err?.message || 'Could not generate distribution plan.');
+    } finally {
+      setOptBusy(false);
+    }
+  }
 
   const kpis = [
     ['Donated', s?.totalDonated],
@@ -110,6 +128,71 @@ export default function DashboardPage() {
           )}
         </section>
       </div>
+
+      <section className="panel" aria-label="Distribution optimizer" style={{ marginBottom: 20 }}>
+        <div className="panel-head">
+          <div>
+            <h2 className="panel-title">Distribution optimizer</h2>
+            <div className="row-sub">Recommended advisory plan from OptimizerLambda. Does not mutate stock or create claims.</div>
+          </div>
+          <button type="button" className="btn btn--primary btn--sm" onClick={runOptimizer} disabled={optBusy}>
+            {optBusy ? 'Planning\u2026' : 'Generate distribution plan'}
+          </button>
+        </div>
+        <div className="panel-body">
+          {optError && <div style={{ marginBottom: 12 }}><Banner kind="err" onClose={() => setOptError('')}>{optError}</Banner></div>}
+          {!optPlan ? (
+            <Empty title="No plan generated yet">Run the optimizer to compute recommended batches, vehicle types, and unmet shelter demand.</Empty>
+          ) : (
+            <>
+              <div className="kpi-strip" style={{ marginBottom: 16 }}>
+                <div className="kpi"><div className="stat-big num">{fmt(optPlan.summary?.totalBatches ?? optPlan.proposedBatches?.length ?? 0)}</div><div className="stat-cap">Batches</div></div>
+                <div className="kpi"><div className="stat-big num">{fmt(optPlan.summary?.totalUnitsPlanned ?? 0)}</div><div className="stat-cap">Units planned</div></div>
+                <div className="kpi"><div className="stat-big num">{fmt(optPlan.summary?.unmetUnits ?? 0)}</div><div className="stat-cap">Unmet units</div></div>
+                <div className="kpi"><div className="stat-big num">{fmt(Math.round(optPlan.summary?.totalEstimatedCost ?? 0))}</div><div className="stat-cap">Est. cost (INR)</div></div>
+              </div>
+              {optPlan.proposedBatches?.length > 0 ? (
+                <ul className="rows">
+                  {optPlan.proposedBatches.map((b, idx) => (
+                    <li key={b.batchId || idx} className="row">
+                      <div className="row-main">
+                        <div className="row-title">
+                          {b.cpName || b.cpId} &rarr; {(b.stops || []).map((st) => st.shelterName || st.shelterId).join(', ') || b.clusterId}
+                        </div>
+                        <div className="row-sub">
+                          {b.truckType || 'TRUCK'} &middot; {fmt(b.totalUnits ?? 0)} units &middot; {Number(b.estimatedDistanceKm ?? 0).toFixed(1)} km &middot; {Object.entries(b.items || {}).map(([k, v]) => `${fmt(v)} ${itemLabel(k)}`).join(', ')}
+                        </div>
+                      </div>
+                      <div className="row-end">
+                        <span className="num strong">{fmt(Math.round(b.estimatedCost ?? 0))}</span>
+                        <span className="row-unit">INR</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <Empty title="No dispatchable batches">Either hub stock is insufficient or no open shelter needs match current rules.</Empty>
+              )}
+              {optPlan.unmetShelters?.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <div className="row-sub" style={{ marginBottom: 8 }}><strong>Unmet shelter demand ({optPlan.unmetShelters.length})</strong></div>
+                  <ul className="rows">
+                    {optPlan.unmetShelters.map((u, idx) => (
+                      <li key={`${u.shelterId}-${u.itemType}-${idx}`} className="row">
+                        <div className="row-main">
+                          <div className="row-title">{u.shelterName || u.shelterId}</div>
+                          <div className="row-sub">{fmt(u.remainingDemand)} &times; {itemLabel(u.itemType)} &middot; {u.clusterId || 'Unclustered'} &middot; {u.reason}</div>
+                        </div>
+                        <div className="row-end"><Urgency level={u.urgency} /></div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
 
       <section className="health" aria-label="System health">
         <StatusPill status={data?.health?.status ?? 'UNKNOWN'} />

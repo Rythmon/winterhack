@@ -59,6 +59,8 @@ const mapShelter = (s) => ({
   latitude: s.lat,
   longitude: s.lng,
   urgency: s.urgency ?? 1,
+  clusterId: s.clusterId || null,
+  clusterAssignedAt: s.clusterAssignedAt || null,
   requests: s.requests || [],
 });
 
@@ -321,6 +323,7 @@ export const api = {
       donor: { name: 'Current Donor' },
     };
     writeStore('br-my-donations', [entry, ...seedOnce('br-my-donations', [])]);
+    writeStore('br-donations-inbox', [entry, ...seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX)]);
     if (requestId) {
       const updated = seedOnce('br-donation-requests', INITIAL_DONATION_REQUESTS).map((r) => {
         if (r.id !== requestId) return r;
@@ -634,6 +637,7 @@ export const api = {
       return request(`/donations/${encodeURIComponent(id)}/confirm`, { method: 'POST' });
     }
     writeStore('br-donations-inbox', seedOnce('br-donations-inbox', INITIAL_DONATIONS_INBOX).filter((d) => d.id !== id));
+    writeStore('br-my-donations', seedOnce('br-my-donations', []).map((d) => (d.id === id ? { ...d, status: 'RECEIVED' } : d)));
     return { ok: true };
   },
   getRunRequests: async () => {
@@ -687,6 +691,15 @@ export const api = {
     return request('/community-requests', {
       method: 'POST',
       body: JSON.stringify({ title, address, itemType, quantity: Number(quantity), urgency: Number(urgency), latitude, longitude }),
+    });
+  },
+  getOptimizerPlan: async (payload = {}) => {
+    if (isDemo()) {
+      throw new Error('Distribution optimizer requires live AWS mode. Sign in as Inventory Manager.');
+    }
+    return request('/optimizer/plan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   },
 };
