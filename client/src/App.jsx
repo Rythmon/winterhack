@@ -5,11 +5,13 @@ import AppLayout from './AppLayout.jsx';
 import CollectionPointsPage from './CollectionPointsPage.jsx';
 import DashboardPage from './DashboardPage.jsx';
 import DonatePage from './DonatePage.jsx';
+import DonationRequestsPage from './DonationRequestsPage.jsx';
 import DonationsInboxPage from './DonationsInboxPage.jsx';
 import LandingPage from './LandingPage.jsx';
 import MyDonationsPage from './MyDonationsPage.jsx';
 import MyRunsPage from './MyRunsPage.jsx';
 import ProfilePage from './ProfilePage.jsx';
+import RaiseRequestPage from './RaiseRequestPage.jsx';
 import ShelterNeedsPage from './ShelterNeedsPage.jsx';
 import VolunteerPage from './VolunteerPage.jsx';
 import VolunteerRequestsPage from './VolunteerRequestsPage.jsx';
@@ -35,9 +37,14 @@ function AppRoutes() {
     Promise.all([
       api.getDonationsInbox().catch(() => []),
       api.getRunRequests().catch(() => []),
-    ]).then(([inbox, reqs]) => {
+      api.getDonationRequestsInbox().catch(() => []),
+    ]).then(([inbox, reqs, donReqs]) => {
       if (!live) return;
-      setBadges({ '/inbox': inbox.length, '/requests': reqs.length });
+      setBadges({
+        '/inbox': inbox.length,
+        '/requests': reqs.length,
+        '/donation-requests': donReqs.length,
+      });
     });
     return () => { live = false; };
   }, [member, demoMode, role]);
@@ -97,8 +104,10 @@ function AppRoutes() {
         <Route path="my-donations" element={only(['DONOR'], <MyDonationsPage />)} />
         <Route path="runs" element={only(['VOLUNTEER'], <VolunteerPage />)} />
         <Route path="my-runs" element={only(['VOLUNTEER'], <MyRunsPage />)} />
+        <Route path="raise" element={only(['VOLUNTEER'], <RaiseRequestPage />)} />
         <Route path="inbox" element={only(['INVENTORY_MANAGER'], <DonationsInboxPage />)} />
         <Route path="requests" element={only(['INVENTORY_MANAGER'], <VolunteerRequestsPage />)} />
+        <Route path="donation-requests" element={only(['INVENTORY_MANAGER'], <DonationRequestsPage />)} />
         <Route path="hubs" element={only(['INVENTORY_MANAGER'], <CollectionPointsPage />)} />
         <Route path="shelters" element={only(['INVENTORY_MANAGER'], <ShelterNeedsPage />)} />
         <Route path="profile" element={<ProfilePage user={user} />} />
