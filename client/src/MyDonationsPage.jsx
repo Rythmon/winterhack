@@ -27,7 +27,9 @@ export default function MyDonationsPage() {
               <li key={d.id} className="row">
                 <div className="row-main">
                   <div className="row-title"><span className="num">{fmt(d.quantity)}</span> &times; {itemLabel(d.itemType)}</div>
-                  <div className="row-sub">{d.collectionPoint?.name}{d.createdAt ? ` \u00b7 ${timeAgo(d.createdAt)}` : ''}</div>
+                  {d.photo && <img className="donation-list-photo" src={d.photo} alt={`${d.itemType} donation`} />}
+                  <div className="row-sub">{d.collectionPoint?.name}{d.createdAt ? ` · ${timeAgo(d.createdAt)}` : ''}</div>
+                  {(d.latitude != null || d.longitude != null) && <div className="row-sub">Donor location: {d.latitude}, {d.longitude}</div>}
                 </div>
                 <div className="row-end"><StatusPill status={d.status} /></div>
               </li>

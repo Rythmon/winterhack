@@ -100,7 +100,7 @@ function AppRoutes() {
         <Route path="inbox" element={only(['INVENTORY_MANAGER'], <DonationsInboxPage />)} />
         <Route path="requests" element={only(['INVENTORY_MANAGER'], <VolunteerRequestsPage />)} />
         <Route path="hubs" element={only(['INVENTORY_MANAGER'], <CollectionPointsPage />)} />
-        <Route path="shelters" element={only(['INVENTORY_MANAGER'], <ShelterNeedsPage />)} />
+        <Route path="shelters" element={only(['INVENTORY_MANAGER', 'VOLUNTEER'], <ShelterNeedsPage />)} />
         <Route path="profile" element={<ProfilePage user={user} />} />
         <Route path="*" element={<Navigate to={ROLE_HOME[role]} replace />} />
       </Route>
