@@ -7,8 +7,8 @@ import LocationBar from './LocationBar.jsx';
 import { Banner, Empty, Icon, PageHead, Pill, SkeletonRows, Urgency, fmt, itemLabel } from './ui.jsx';
 
 const DEFAULT_CENTER = [25.4358, 81.8463];
-const TILES = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
-const ATTRIB = '&copy; OpenStreetMap contributors &copy; CARTO';
+const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTRIB = '&copy; OpenStreetMap contributors';
 const RADII = [5, 10, 25, 50];
 
 const pos = (p) => {
@@ -112,7 +112,7 @@ export default function VolunteerPage() {
 
   useEffect(() => {
     let live = true;
-    setMatches(null);
+    const t = setTimeout(() => { if (live) setMatches(null); }, 0);
     api
       .getMatches(lat != null ? { lat, lng, radiusKm: radius } : {})
       .then((d) => live && setMatches(d))
@@ -123,6 +123,7 @@ export default function VolunteerPage() {
       });
     return () => {
       live = false;
+      clearTimeout(t);
     };
   }, [lat, lng, radius]);
 
