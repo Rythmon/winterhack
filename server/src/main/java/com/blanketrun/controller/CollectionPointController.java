@@ -26,6 +26,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -39,10 +40,10 @@ public class CollectionPointController {
 
     private final CollectionPointService collectionPointService;
     private final StockService stockService;
-    private final WorkflowService workflowService;
+    private final ObjectProvider<WorkflowService> workflowService;
 
     public CollectionPointController(CollectionPointService collectionPointService, StockService stockService,
-                                     WorkflowService workflowService) {
+                                     ObjectProvider<WorkflowService> workflowService) {
         this.collectionPointService = collectionPointService;
         this.stockService = stockService;
         this.workflowService = workflowService;
@@ -115,11 +116,12 @@ public class CollectionPointController {
         String actorId = CurrentActor.id(authentication);
         String normalizedKey = IdempotencyKeys.parseOrThrow(idempotencyKey).toString();
 
-        workflowService.validateShortage(request.shortageId(), request.itemType().name());
+        WorkflowService workflow = workflowService.getIfAvailable();
+        if (workflow != null) workflow.validateShortage(request.shortageId(), request.itemType().name());
 
         StockService.DonationResult result = stockService.addDonation(cpId, request, actorId, normalizedKey);
         try {
-            workflowService.createDonorPickupRun(result.donation().donationId());
+            if (workflow != null) workflow.createDonorPickupRun(result.donation().donationId());
         } catch (RuntimeException e) {
             log.error("Donation {} saved, but donor pickup run creation needs retry", result.donation().donationId(), e);
         }
