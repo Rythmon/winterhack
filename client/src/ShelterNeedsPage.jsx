@@ -4,10 +4,10 @@ import DestinationMap from './DestinationMap.jsx';
 import { Banner, Empty, Icon, ITEM_TYPES, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
 
 const TEST_LOCATIONS = [
-  { id: 'fc-road', label: 'FC Road, Pune', latitude: 18.5204, longitude: 73.8415 },
-  { id: 'kothrud', label: 'Kothrud, Pune', latitude: 18.5074, longitude: 73.8077 },
-  { id: 'nigdi', label: 'Nigdi, Pune', latitude: 18.6575, longitude: 73.7705 },
-  { id: 'pune-station', label: 'Pune Station area, Pune', latitude: 18.5279785, longitude: 73.8723975 },
+  { id: 'junction', label: 'Prayagraj Junction, Station Rd', latitude: 25.4448, longitude: 81.8256 },
+  { id: 'sangam', label: 'Sangam Parade Ground, Daraganj', latitude: 25.4310, longitude: 81.8840 },
+  { id: 'naini', label: 'Naini ADA Colony, Prayagraj', latitude: 25.3880, longitude: 81.8690 },
+  { id: 'katra', label: 'Katra Crossing, Old Katra', latitude: 25.4623, longitude: 81.8490 },
 ];
 
 export default function ShelterNeedsPage({ volunteerOnly = false }) {
