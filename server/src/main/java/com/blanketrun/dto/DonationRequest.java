@@ -22,6 +22,7 @@ public record DonationRequest(
         String requestId,
         Double latitude,
         Double longitude,
+        Boolean autoCaptureHolds,
         @Size(max = 150, message = "shortageId must be 150 characters or fewer")
         String shortageId,
         Boolean autoCaptureHolds

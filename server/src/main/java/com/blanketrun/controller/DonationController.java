@@ -20,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -31,10 +32,11 @@ public class DonationController {
     private static final Logger log = LoggerFactory.getLogger(DonationController.class);
 
     private final StockService stockService;
-    private final WorkflowService workflowService;
-    private final WorkflowExtrasService workflowExtrasService;
+    private final ObjectProvider<WorkflowService> workflowService;
+    private final ObjectProvider<WorkflowExtrasService> workflowExtrasService;
 
-    public DonationController(StockService stockService, WorkflowService workflowService, WorkflowExtrasService workflowExtrasService) {
+    public DonationController(StockService stockService, ObjectProvider<WorkflowService> workflowService,
+                              ObjectProvider<WorkflowExtrasService> workflowExtrasService) {
         this.stockService = stockService;
         this.workflowService = workflowService;
         this.workflowExtrasService = workflowExtrasService;
@@ -69,10 +71,12 @@ public class DonationController {
     public ResponseEntity<DonationResponse> confirmDonation(
             @PathVariable String donationId,
             Authentication authentication) {
-        workflowExtrasService.confirmDonorDropoff(donationId, CurrentActor.id(authentication));
+        WorkflowExtrasService extras = workflowExtrasService.getIfAvailable();
+        if (extras != null) extras.confirmDonorDropoff(donationId, CurrentActor.id(authentication));
         DonationResponse confirmed = stockService.confirmDonation(donationId, CurrentActor.id(authentication));
         try {
-            workflowService.replanOpenNeeds();
+            WorkflowService workflow = workflowService.getIfAvailable();
+            if (workflow != null) workflow.replanOpenNeeds();
         } catch (RuntimeException e) {
             log.error("Donation was confirmed, but community need replanning must be retried", e);
         }
@@ -95,7 +99,8 @@ public class DonationController {
     public java.util.Map<String, String> pickupStates() {
         List<String> ids = stockService.listDonations("SUBMITTED", null).stream()
                 .map(DonationResponse::donationId).toList();
-        return workflowService.donorPickupStates(ids);
+        WorkflowService workflow = workflowService.getIfAvailable();
+        return workflow == null ? java.util.Map.of() : workflow.donorPickupStates(ids);
     }
 
     @PreAuthorize("hasAnyRole('DONOR', 'INVENTORY_MANAGER')")
