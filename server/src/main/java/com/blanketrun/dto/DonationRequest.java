@@ -39,11 +39,6 @@ public record DonationRequest(
                 this(itemType, qty, note, requestId, latitude, longitude, null, Boolean.FALSE);
         }
 
-        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId,
-                               Double latitude, Double longitude, String shortageId) {
-                this(itemType, qty, note, requestId, latitude, longitude, shortageId, Boolean.FALSE);
-        }
-
         public boolean shouldAutoCaptureHolds() {
                 return Boolean.TRUE.equals(autoCaptureHolds);
         }
