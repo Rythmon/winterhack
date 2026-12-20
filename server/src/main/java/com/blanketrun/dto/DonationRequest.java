@@ -44,6 +44,12 @@ public record DonationRequest(
                 this(itemType, qty, note, requestId, latitude, longitude, shortageId, Boolean.FALSE);
         }
 
+        /** Backwards-compatible overload for callers that provide a shortage ID without the hold flag. */
+        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId,
+                               Double latitude, Double longitude, String shortageId) {
+                this(itemType, qty, note, requestId, latitude, longitude, Boolean.FALSE, shortageId);
+        }
+
         public boolean shouldAutoCaptureHolds() {
                 return Boolean.TRUE.equals(autoCaptureHolds);
         }
