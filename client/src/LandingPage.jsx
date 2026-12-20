@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import './landing.css';
 import { Banner, BrandMark, Icon } from './ui.jsx';
+import { localTestEnabled } from './localTestSession.js';
 
 const ROLE_INFO = [
   { value: 'DONOR', icon: 'plus', name: 'Donor', text: 'Log what you are dropping off at the hub nearest you, then follow it until it reaches a shelter.' },
@@ -8,12 +9,17 @@ const ROLE_INFO = [
   { value: 'INVENTORY_MANAGER', icon: 'warehouse', name: 'Inventory manager', text: 'Confirm donations, approve volunteer runs and keep every shelter\u2019s needs current.' },
 ];
 
+const LOCAL_ACCOUNTS = [
+  { label: 'Donor', email: 'donor@local' },
+  { label: 'Volunteer', email: 'volunteer@local' },
+  { label: 'Manager', email: 'manager@local' },
+];
+
 /**
  * Props (connect to your existing auth):
  *   onLogin({ email, password })  async; throw an Error to show its message
- *   onDemo(role)                  role: DONOR | VOLUNTEER | INVENTORY_MANAGER
  */
-export default function LandingPage({ onLogin, onDemo }) {
+export default function LandingPage({ onLogin }) {
   const [form, setForm] = useState({ email: '', password: '' });
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,6 +65,15 @@ export default function LandingPage({ onLogin, onDemo }) {
           <h2 className="lp-panel-title">Sign in</h2>
           <form onSubmit={submit} className="form" noValidate>
             {error && <Banner kind="err" onClose={() => setError('')}>{error}</Banner>}
+            {localTestEnabled && <div className="field">
+              <span className="label">Local test account</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {LOCAL_ACCOUNTS.map((account) => <button key={account.email} type="button" className="btn btn--sm"
+                  disabled={busy} onClick={() => { setForm({ email: account.email, password: 'test' }); setError(''); }}>
+                  Fill {account.label}
+                </button>)}
+              </div>
+            </div>}
             <div className="field">
               <label className="label" htmlFor="lp-email">Email or username</label>
               <input id="lp-email" className="input" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
@@ -77,15 +92,6 @@ export default function LandingPage({ onLogin, onDemo }) {
             </button>
           </form>
 
-          <div className="lp-or"><span>or preview the app</span></div>
-          <div className="lp-demo" role="group" aria-label="Preview as">
-            {ROLE_INFO.map((r) => (
-              <button key={r.value} type="button" className="btn lp-demo-btn" onClick={() => onDemo?.(r.value)}>
-                <Icon name={r.icon} size={16} /> {r.name}
-              </button>
-            ))}
-          </div>
-          <p className="lp-note">Previews use sample data. Nothing you do is saved.</p>
         </aside>
 
         <section className="lp-sample" aria-labelledby="lp-steps-h">

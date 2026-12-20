@@ -22,14 +22,20 @@ public record DonationRequest(
         String requestId,
         Double latitude,
         Double longitude,
-        Boolean autoCaptureHolds
+        @Size(max = 150, message = "shortageId must be 150 characters or fewer")
+        String shortageId
 ) {
         public DonationRequest(ItemType itemType, Integer qty, String note) {
-                this(itemType, qty, note, null, null, null, Boolean.FALSE);
+                this(itemType, qty, note, null, null, null, null);
         }
 
         public DonationRequest(ItemType itemType, Integer qty, String note, String requestId) {
-                this(itemType, qty, note, requestId, null, null, Boolean.FALSE);
+                this(itemType, qty, note, requestId, null, null, null);
+        }
+
+        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId,
+                               Double latitude, Double longitude) {
+                this(itemType, qty, note, requestId, latitude, longitude, null);
         }
 
         public DonationRequest(ItemType itemType, Integer qty, String note, String requestId, Double latitude, Double longitude) {

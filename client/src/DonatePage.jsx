@@ -46,7 +46,7 @@ export default function DonatePage() {
     [sorted, effectiveCpId],
   );
   const origin = geo.coords ?? coordsOf(selectedHub);
-  const showShortages = canonicalFlowEnabled || localStorage.getItem('blanket-run-demo') === 'true';
+  const showShortages = canonicalFlowEnabled;
 
   useEffect(() => {
     if (!showShortages) return undefined;

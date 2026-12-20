@@ -22,12 +22,12 @@ export default function DeliveryReportsPage() {
   }
 
   return <>
-    <PageHead eyebrow="Delivery reports" title="Verify deliveries" lede="Check volunteer delivery reports before closing shelter needs." />
+    <PageHead eyebrow="Delivery reports" title="Verify deliveries" lede="Check volunteer deliveries to collection hubs and destinations." />
     {(error || notice) && <div style={{ marginBottom: 20 }}><Banner kind={notice?.kind ?? 'err'} onClose={notice ? () => setNotice(null) : undefined}>{notice?.text ?? error}</Banner></div>}
     {!reports ? <div className="panel"><SkeletonRows count={3} /></div> : reports.length === 0 ? (
       <div className="panel"><Empty title="No reports waiting">Reported deliveries will appear here.</Empty></div>
     ) : <ul className="cards">{reports.map((report) => <li key={report.reportId} className="card">
-      <div className="match-top"><span className="match-item">{fmt(report.deliveredQty)} × {itemLabel(report.itemType)}</span><span className="tag">Reported</span></div>
+      <div className="match-top"><span className="match-item">{fmt(report.deliveredQty)} × {itemLabel(report.itemType)}</span><span className="tag">{report.kind === 'DONOR_PICKUP' ? 'Donor → hub' : 'Reported'}</span></div>
       <RouteStops from={report.collectionPoint ?? report.hub} to={report.shelter ?? report.destination} />
       <div className="row-sub">Volunteer: {report.volunteerName ?? report.volunteerId ?? 'Volunteer'}{report.receivedBy ? ` · Received by ${report.receivedBy}` : ''}</div>
       {report.note && <div className="note">{report.note}</div>}

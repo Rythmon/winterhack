@@ -4,6 +4,10 @@ import com.blanketrun.dto.DonationResponse;
 import com.blanketrun.exception.ApiError;
 import com.blanketrun.security.CurrentActor;
 import com.blanketrun.service.StockService;
+import com.blanketrun.service.WorkflowService;
+import com.blanketrun.service.WorkflowExtrasService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -24,11 +28,16 @@ import java.util.List;
 @RequestMapping("/donations")
 @Tag(name = "Donations")
 public class DonationController {
+    private static final Logger log = LoggerFactory.getLogger(DonationController.class);
 
     private final StockService stockService;
+    private final WorkflowService workflowService;
+    private final WorkflowExtrasService workflowExtrasService;
 
-    public DonationController(StockService stockService) {
+    public DonationController(StockService stockService, WorkflowService workflowService, WorkflowExtrasService workflowExtrasService) {
         this.stockService = stockService;
+        this.workflowService = workflowService;
+        this.workflowExtrasService = workflowExtrasService;
     }
 
     @Operation(
@@ -60,7 +69,14 @@ public class DonationController {
     public ResponseEntity<DonationResponse> confirmDonation(
             @PathVariable String donationId,
             Authentication authentication) {
-        return ResponseEntity.ok(stockService.confirmDonation(donationId, CurrentActor.id(authentication)));
+        workflowExtrasService.confirmDonorDropoff(donationId, CurrentActor.id(authentication));
+        DonationResponse confirmed = stockService.confirmDonation(donationId, CurrentActor.id(authentication));
+        try {
+            workflowService.replanOpenNeeds();
+        } catch (RuntimeException e) {
+            log.error("Donation was confirmed, but community need replanning must be retried", e);
+        }
+        return ResponseEntity.ok(confirmed);
     }
 
     @PreAuthorize("hasRole('INVENTORY_MANAGER')")
@@ -72,6 +88,14 @@ public class DonationController {
             @Parameter(description = "Optional collection point ID filter")
             @RequestParam(required = false) String cpId) {
         return stockService.listDonations(status, cpId);
+    }
+
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
+    @GetMapping("/pickup-states")
+    public java.util.Map<String, String> pickupStates() {
+        List<String> ids = stockService.listDonations("SUBMITTED", null).stream()
+                .map(DonationResponse::donationId).toList();
+        return workflowService.donorPickupStates(ids);
     }
 
     @PreAuthorize("hasAnyRole('DONOR', 'INVENTORY_MANAGER')")

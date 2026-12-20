@@ -16,7 +16,9 @@ export default function VolunteerRequestsPage() {
       setNotice({
         kind: 'ok',
         text: decision === 'APPROVE'
-          ? `Approved. ${fmt(r.quantity)} \u00d7 ${itemLabel(r.itemType)} is now reserved at ${r.collectionPoint?.name}.`
+          ? r.kind === 'DONOR_PICKUP'
+            ? 'Approved. The volunteer can now collect the donor listing and deliver it to the collection hub.'
+            : `Approved. ${fmt(r.quantity)} \u00d7 ${itemLabel(r.itemType)} is now reserved at ${r.collectionPoint?.name}.`
           : 'Request declined.',
       });
     } catch (e) {
@@ -28,7 +30,7 @@ export default function VolunteerRequestsPage() {
 
   return (
     <>
-      <PageHead eyebrow="Volunteer requests" title="Runs waiting for approval" lede="Oldest requests appear first. Approving a run reserves stock at its hub; the backend enforces FCFS for each run." />
+      <PageHead eyebrow="Volunteer requests" title="Runs waiting for approval" lede="Oldest requests appear first. Approve donor pickups and hub deliveries in first come, first served order." />
       {(error || notice) && <div style={{ marginBottom: 20 }}><Banner kind={notice?.kind ?? 'err'} onClose={notice ? () => setNotice(null) : undefined}>{notice?.text ?? error}</Banner></div>}
 
       {!reqs ? <div className="panel"><SkeletonRows count={3} /></div> : reqs.length === 0 ? (

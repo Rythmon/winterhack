@@ -12,7 +12,10 @@ import software.amazon.awssdk.services.lambda.model.InvokeRequest;
 import software.amazon.awssdk.services.lambda.model.InvokeResponse;
 
 import java.nio.charset.StandardCharsets;
+import java.net.URI;
 import java.util.Map;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 
 @Service
 public class OptimizerService {
@@ -20,26 +23,34 @@ public class OptimizerService {
     private final ObjectMapper objectMapper;
     private final String functionName;
     private final String region;
+    private final String endpoint;
     private volatile LambdaClient lambdaClient;
 
     public OptimizerService(
             ObjectMapper objectMapper,
             @Value("${optimizer.function-name:BlanketRun-OptimizerLambda}") String functionName,
-            @Value("${aws.region:ap-southeast-2}") String region
+            @Value("${aws.region:ap-southeast-2}") String region,
+            @Value("${optimizer.endpoint:}") String endpoint
     ) {
         this.objectMapper = objectMapper;
         this.functionName = functionName;
         this.region = region;
+        this.endpoint = endpoint;
     }
 
     private LambdaClient client() {
         if (lambdaClient == null) {
             synchronized (this) {
                 if (lambdaClient == null) {
-                    lambdaClient = LambdaClient.builder()
+                    var builder = LambdaClient.builder()
                             .region(Region.of(region))
-                            .httpClient(UrlConnectionHttpClient.builder().build())
-                            .build();
+                            .httpClient(UrlConnectionHttpClient.builder().build());
+                    if (endpoint != null && !endpoint.isBlank()) {
+                        builder.endpointOverride(URI.create(endpoint))
+                                .credentialsProvider(StaticCredentialsProvider.create(
+                                        AwsBasicCredentials.create("local", "local")));
+                    }
+                    lambdaClient = builder.build();
                 }
             }
         }

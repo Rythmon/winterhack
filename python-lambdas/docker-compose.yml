@@ -3,7 +3,7 @@ services:
     image: amazon/dynamodb-local:latest
     command: "-jar DynamoDBLocal.jar -sharedDb -inMemory"
     ports:
-      - "8000:8000"
+      - "${LOCAL_DDB_PORT:-8000}:8000"
 
   optimizer-lambda:
     build:
@@ -13,7 +13,7 @@ services:
     depends_on:
       - dynamodb-local
     ports:
-      - "9001:8080"
+      - "${LOCAL_OPT_PORT:-9001}:8080"
     environment:
       DYNAMODB_ENDPOINT_URL: "http://dynamodb-local:8000"
       AWS_ACCESS_KEY_ID: "local"

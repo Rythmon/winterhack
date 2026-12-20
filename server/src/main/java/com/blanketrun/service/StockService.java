@@ -159,7 +159,8 @@ public class StockService {
                 cpId,
                 request.itemType(),
                 request.qty(),
-                normalizedRequestId);
+                normalizedRequestId,
+                request.shortageId());
 
         Instant now = Instant.now();
         Donation donation = new Donation();
@@ -170,6 +171,8 @@ public class StockService {
         donation.setStatus(DonationStatus.SUBMITTED.name());
         donation.setDonorId(actorId);
         donation.setRequestId(normalizedRequestId);
+        donation.setShortageId(request.shortageId() == null || request.shortageId().isBlank()
+                ? null : request.shortageId().trim());
         donation.setNote(request.note());
         donation.setLatitude(request.latitude());
         donation.setLongitude(request.longitude());

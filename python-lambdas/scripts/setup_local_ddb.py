@@ -43,6 +43,75 @@ def _create_table_if_missing(client: Any, spec: Dict[str, Any]) -> None:
 def ensure_tables(client: Any) -> None:
     table_specs: List[Dict[str, Any]] = [
         {
+            "TableName": "BlanketRun_Donations",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "donationId", "KeyType": "HASH"}],
+            "AttributeDefinitions": [
+                {"AttributeName": name, "AttributeType": "S"}
+                for name in ("donationId", "cpId", "donorId", "createdAt")
+            ],
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": f"{name}-index",
+                    "KeySchema": [
+                        {"AttributeName": name, "KeyType": "HASH"},
+                        {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+                for name in ("cpId", "donorId")
+            ],
+        },
+        {
+            "TableName": "BlanketRun_DonationRequests",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "requestId", "KeyType": "HASH"}],
+            "AttributeDefinitions": [
+                {"AttributeName": name, "AttributeType": "S"}
+                for name in ("requestId", "volunteerId", "status", "createdAt")
+            ],
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": f"{name}-index",
+                    "KeySchema": [
+                        {"AttributeName": name, "KeyType": "HASH"},
+                        {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+                for name in ("volunteerId", "status")
+            ],
+        },
+        *[
+            {
+                "TableName": table,
+                "BillingMode": "PAY_PER_REQUEST",
+                "KeySchema": [{"AttributeName": "id", "KeyType": "HASH"}],
+                "AttributeDefinitions": [{"AttributeName": "id", "AttributeType": "S"}],
+            }
+            for table in ("BlanketRun_CommunityRequests", "BlanketRun_CommunityRuns")
+        ],
+        {
+            "TableName": "BlanketRun_Workflow",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+            "AttributeDefinitions": [
+                {"AttributeName": name, "AttributeType": "S"}
+                for name in ("pk", "sk", "g1pk", "g1sk", "g3pk", "g3sk")
+            ],
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": f"{prefix}-index",
+                    "KeySchema": [
+                        {"AttributeName": f"{prefix}pk", "KeyType": "HASH"},
+                        {"AttributeName": f"{prefix}sk", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+                for prefix in ("g1", "g3")
+            ],
+        },
+        {
             "TableName": "BlanketRun_CollectionPoints",
             "BillingMode": "PAY_PER_REQUEST",
             "KeySchema": [{"AttributeName": "cpId", "KeyType": "HASH"}],
@@ -264,6 +333,7 @@ def seed_sample_data(ddb: Any) -> None:
     for cp in [
         {"cpId": "cp-fc-road", "name": "FC Road Collection Hub", "lat": Decimal("18.5204"), "lng": Decimal("73.8415"), "address": "FC Road, Pune", "coordinatorId": "coord-1", "active": True, "createdAt": now_iso},
         {"cpId": "cp-kothrud", "name": "Kothrud Depot", "lat": Decimal("18.5074"), "lng": Decimal("73.8077"), "address": "Kothrud, Pune", "coordinatorId": "coord-2", "active": True, "createdAt": now_iso},
+        {"cpId": "cp-nigdi", "name": "Nigdi Collection Hub", "lat": Decimal("18.6575"), "lng": Decimal("73.7705"), "address": "Nigdi, Pune", "coordinatorId": "coord-3", "active": True, "createdAt": now_iso},
     ]:
         cp_tbl.put_item(Item=cp)
 
@@ -274,6 +344,7 @@ def seed_sample_data(ddb: Any) -> None:
         {"cpId": "cp-fc-road", "itemType": "JACKET_ADULT", "available": 80, "reserved": 8, "delivered": 5, "totalDonated": 93, "version": 2, "updatedAt": now_iso},
         {"cpId": "cp-fc-road", "itemType": "SWEATER_KID", "available": 50, "reserved": 0, "delivered": 0, "totalDonated": 50, "version": 1, "updatedAt": now_iso},
         {"cpId": "cp-kothrud", "itemType": "BLANKET", "available": 20, "reserved": 0, "delivered": 0, "totalDonated": 20, "version": 1, "updatedAt": now_iso},
+        {"cpId": "cp-nigdi", "itemType": "BLANKET", "available": 8, "reserved": 0, "delivered": 0, "totalDonated": 8, "version": 1, "updatedAt": now_iso},
     ]:
         stock_tbl.put_item(Item=st)
 

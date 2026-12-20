@@ -1,8 +1,11 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Amplify } from 'aws-amplify';
-import { fetchAuthSession, getCurrentUser, signIn, signOut, signUp, confirmSignUp } from 'aws-amplify/auth';
-import { decodeJwt, isJwtValid } from '../utils/jwt';
+import { fetchAuthSession, signIn, signOut, signUp, confirmSignUp } from 'aws-amplify/auth';
+import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
+import { defaultStorage } from 'aws-amplify/utils';
+import { decodeJwt } from '../utils/jwt';
+import { getLocalMember, localMemberFor, localTestEnabled, setLocalMember } from '../localTestSession.js';
 
 const userPoolId = import.meta.env.VITE_COGNITO_USER_POOL_ID;
 const userPoolClientId = import.meta.env.VITE_COGNITO_USER_POOL_CLIENT_ID;
@@ -17,6 +20,7 @@ if (userPoolId && userPoolClientId) {
       },
     },
   });
+  cognitoUserPoolsTokenProvider.setKeyValueStorage(defaultStorage);
 }
 
 const AuthContext = createContext(null);
@@ -27,6 +31,12 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(null);
 
   const restoreSession = useCallback(async () => {
+    if (localTestEnabled) {
+      const local = getLocalMember();
+      setMember(local);
+      setLoading(false);
+      return local ? { member: local, token: null } : null;
+    }
     if (!userPoolId || !userPoolClientId) {
       setLoading(false);
       return null;
@@ -36,29 +46,27 @@ export function AuthProvider({ children }) {
       const session = await fetchAuthSession();
       const accessToken = session.tokens?.accessToken?.toString();
       const idToken = session.tokens?.idToken?.toString();
-      const bearer = isJwtValid(accessToken) ? accessToken : (isJwtValid(idToken) ? idToken : null);
 
-      if (!bearer) {
+      if (!accessToken) {
         setMember(null);
         setToken(null);
         return null;
       }
 
-      const currentUser = await getCurrentUser();
       const idPayload = idToken ? decodeJwt(idToken) : {};
-      const accessPayload = accessToken ? decodeJwt(accessToken) : {};
+      const accessPayload = decodeJwt(accessToken) ?? {};
       const groups = accessPayload?.['cognito:groups'] || idPayload?.['cognito:groups'] || [];
       const resolvedMember = {
-        id: currentUser.userId || currentUser.username,
-        name: idPayload?.name || idPayload?.email || currentUser.username,
+        id: accessPayload.sub || idPayload?.sub || accessPayload.username,
+        name: idPayload?.name || idPayload?.email || accessPayload.username || 'Member',
         email: idPayload?.email,
         shelterId: idPayload?.['custom:shelterId'] || undefined,
         role: groups[0] || idPayload?.['custom:role'] || 'DONOR',
         groups,
       };
-      setToken(bearer);
+      setToken(accessToken);
       setMember(resolvedMember);
-      return { member: resolvedMember, token: bearer };
+      return { member: resolvedMember, token: accessToken };
     } catch {
       setMember(null);
       setToken(null);
@@ -80,6 +88,13 @@ export function AuthProvider({ children }) {
   }, [restoreSession]);
 
   const login = async (email, password) => {
+    if (localTestEnabled) {
+      const local = localMemberFor(email);
+      if (!local || !password) throw new Error('Use donor@local, volunteer@local or manager@local with any password.');
+      setLocalMember(local);
+      setMember(local);
+      return { member: local, token: null };
+    }
     if (!userPoolId || !userPoolClientId) {
       throw new Error('Cognito is not configured. Add the Cognito environment variables.');
     }
@@ -111,6 +126,11 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    if (localTestEnabled) {
+      setLocalMember(null);
+      setMember(null);
+      return;
+    }
     await signOut();
     setMember(null);
     setToken(null);
