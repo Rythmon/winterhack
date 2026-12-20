@@ -119,7 +119,7 @@ class BackorderWriteRepository:
         cp_id = str(claim["cpId"])
         shelter_id = str(claim["shelterId"])
         item_type = str(claim["itemType"])
-        qty = _to_int(claim.get("qty"), 0)
+        qty = _to_int(claim.get("qty") if claim.get("qty") is not None else claim.get("quantity"), 0)
         event_id = uuid.uuid4().hex[:12]
         event_key = f"{ts}#{event_id}"
 

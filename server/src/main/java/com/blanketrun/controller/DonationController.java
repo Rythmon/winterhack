@@ -2,6 +2,7 @@ package com.blanketrun.controller;
 
 import com.blanketrun.dto.DonationResponse;
 import com.blanketrun.exception.ApiError;
+import com.blanketrun.security.CurrentActor;
 import com.blanketrun.service.StockService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -12,6 +13,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -51,18 +54,15 @@ public class DonationController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @PostMapping("/{donationId}/confirm")
     public ResponseEntity<DonationResponse> confirmDonation(
             @PathVariable String donationId,
-            @Parameter(description = "Coordinator actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-
-        if (actorId == null || actorId.isBlank()) {
-            throw new IllegalArgumentException("X-Actor-Id header is required");
-        }
-        return ResponseEntity.ok(stockService.confirmDonation(donationId, actorId.trim()));
+            Authentication authentication) {
+        return ResponseEntity.ok(stockService.confirmDonation(donationId, CurrentActor.id(authentication)));
     }
 
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @Operation(summary = "List donations (optionally filtered by status and/or cpId)")
     @GetMapping
     public List<DonationResponse> listDonations(
@@ -73,14 +73,10 @@ public class DonationController {
         return stockService.listDonations(status, cpId);
     }
 
+    @PreAuthorize("hasAnyRole('DONOR', 'INVENTORY_MANAGER')")
     @Operation(summary = "List donations submitted by the current donor")
     @GetMapping("/mine")
-    public List<DonationResponse> listMyDonations(
-            @Parameter(description = "Donor actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-        if (actorId == null || actorId.isBlank()) {
-            throw new IllegalArgumentException("X-Actor-Id header is required");
-        }
-        return stockService.getMyDonations(actorId.trim());
+    public List<DonationResponse> listMyDonations(Authentication authentication) {
+        return stockService.getMyDonations(CurrentActor.id(authentication));
     }
 }

@@ -13,6 +13,8 @@ public record ShelterResponse(
         String address,
         String contact,
         Integer urgency,
+        String clusterId,
+        String clusterAssignedAt,
         List<ShelterRequestResponse> requests
 ) {
     public static ShelterResponse from(Shelter shelter, List<ShelterRequestResponse> requests) {
@@ -24,6 +26,8 @@ public record ShelterResponse(
                 shelter.getAddress(),
                 shelter.getContact(),
                 shelter.getUrgency(),
+                shelter.getClusterId(),
+                shelter.getClusterAssignedAt(),
                 requests == null ? List.of() : requests
         );
     }

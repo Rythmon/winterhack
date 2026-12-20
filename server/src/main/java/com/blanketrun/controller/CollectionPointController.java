@@ -6,6 +6,7 @@ import com.blanketrun.dto.DonationResponse;
 import com.blanketrun.dto.StockItemResponse;
 import com.blanketrun.exception.ApiError;
 import com.blanketrun.repository.IdempotencyKeys;
+import com.blanketrun.security.CurrentActor;
 import com.blanketrun.service.CollectionPointService;
 import com.blanketrun.service.StockService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,6 +20,8 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -91,21 +94,19 @@ public class CollectionPointController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasAnyRole('DONOR', 'INVENTORY_MANAGER')")
     @PostMapping("/{cpId}/donations")
     public ResponseEntity<DonationResponse> addDonation(
             @PathVariable String cpId,
             @Valid @RequestBody DonationRequest request,
-            @Parameter(description = "Donor actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId,
+            Authentication authentication,
             @Parameter(description = "Unique UUID per donation attempt", required = true)
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
 
-        if (actorId == null || actorId.isBlank()) {
-            throw new IllegalArgumentException("X-Actor-Id header is required");
-        }
+        String actorId = CurrentActor.id(authentication);
         String normalizedKey = IdempotencyKeys.parseOrThrow(idempotencyKey).toString();
 
-        StockService.DonationResult result = stockService.addDonation(cpId, request, actorId.trim(), normalizedKey);
+        StockService.DonationResult result = stockService.addDonation(cpId, request, actorId, normalizedKey);
 
         HttpStatus status = result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
         return ResponseEntity.status(status).body(result.donation());

@@ -1,8 +1,11 @@
 package com.blanketrun.repository;
 
 import com.blanketrun.config.TableNames;
+import com.blanketrun.model.ClaimStatus;
 import com.blanketrun.model.Donation;
 import com.blanketrun.model.DonationStatus;
+import com.blanketrun.model.LedgerEventType;
+import com.blanketrun.service.UrgencyPolicyEngine;
 import com.blanketrun.util.Timestamps;
 import org.springframework.stereotype.Repository;
 import software.amazon.awssdk.enhanced.dynamodb.*;
@@ -124,6 +127,7 @@ public class DonationRepository {
         donationItem.put("qty", n(donation.getQty()));
         donationItem.put("status", s(DonationStatus.SUBMITTED.name()));
         donationItem.put("donorId", s(donation.getDonorId()));
+        donationItem.put("autoCaptureHolds", AttributeValue.fromBool(Boolean.TRUE.equals(donation.getAutoCaptureHolds())));
         donationItem.put("createdAt", s(nowIso));
         if (donation.getRequestId() != null) {
             donationItem.put("requestId", s(donation.getRequestId()));
@@ -148,24 +152,59 @@ public class DonationRepository {
 
 
     public void confirmDonation(Donation donation, String confirmedBy, Instant now) {
+        confirmDonationWithAutoCapture(
+                donation,
+                confirmedBy,
+                now,
+                new UrgencyPolicyEngine.AutoCapturePlan(false, 0, donation.getQty(), List.of()));
+    }
+
+    public void confirmDonationWithAutoCapture(
+            Donation donation,
+            String confirmedBy,
+            Instant now,
+            UrgencyPolicyEngine.AutoCapturePlan capturePlan) {
         String nowIso = Timestamps.format(now);
+        int capturedTotal = capturePlan.capturedTotal();
+        int routedToAvailable = capturePlan.routedToAvailable();
 
         Update updateDonation = Update.builder()
                 .tableName(tableNames.donations())
                 .key(Map.of("donationId", s(donation.getDonationId())))
-                .updateExpression("SET #status = :received, confirmedAt = :now, confirmedBy = :actor")
+                .updateExpression("SET #status = :received, confirmedAt = :now, confirmedBy = :actor, capturedQty = :captured, routedToAvailable = :routed")
                 .conditionExpression("attribute_exists(donationId) AND #status = :submitted")
                 .expressionAttributeNames(Map.of("#status", "status"))
                 .expressionAttributeValues(Map.of(
                         ":submitted", s(DonationStatus.SUBMITTED.name()),
                         ":received", s(DonationStatus.RECEIVED.name()),
                         ":now", s(nowIso),
-                        ":actor", s(confirmedBy)
+                        ":actor", s(confirmedBy),
+                        ":captured", n(capturedTotal),
+                        ":routed", n(routedToAvailable)
                 ))
                 .build();
 
-        TransactWriteItem stockUpdate = stockRepository.buildDonationStockUpdate(
-                donation.getCpId(), donation.getItemType(), donation.getQty(), nowIso);
+        TransactWriteItem stockUpdate = capturedTotal > 0
+                ? TransactWriteItem.builder().update(Update.builder()
+                        .tableName(tableNames.stock())
+                        .key(Map.of(
+                                "cpId", s(donation.getCpId()),
+                                "itemType", s(donation.getItemType())))
+                        .updateExpression(
+                                "SET delivered = if_not_exists(delivered, :zero), " +
+                                        "version = if_not_exists(version, :zero) + :one, " +
+                                        "updatedAt = :now " +
+                                        "ADD available :availDelta, reserved :resDelta, totalDonated :totalDelta")
+                        .expressionAttributeValues(Map.of(
+                                ":availDelta", n(routedToAvailable),
+                                ":resDelta", n(capturedTotal),
+                                ":totalDelta", n(donation.getQty()),
+                                ":zero", n(0),
+                                ":one", n(1),
+                                ":now", s(nowIso)))
+                        .build()).build()
+                : stockRepository.buildDonationStockUpdate(
+                        donation.getCpId(), donation.getItemType(), donation.getQty(), nowIso);
 
         TransactWriteItem ledgerPut = stockRepository.buildDonationLedgerPut(
                 donation.getCpId(),
@@ -176,12 +215,68 @@ public class DonationRepository {
                 donation.getNote(),
                 now);
 
+        List<TransactWriteItem> txItems = new ArrayList<>();
+        txItems.add(TransactWriteItem.builder().update(updateDonation).build()); // index 0
+        txItems.add(stockUpdate);                                                // index 1
+        txItems.add(ledgerPut);                                                  // index 2
+
+        // Limit to 30 auto-capture entries so total tx items stay <= 93 (under DynamoDB's 100-item limit).
+        for (UrgencyPolicyEngine.PlannedCapture capture : capturePlan.captures().stream().limit(30).toList()) {
+            String holdClaimId = "hold-" + UUID.randomUUID();
+            Map<String, AttributeValue> holdItem = new HashMap<>();
+            holdItem.put("claimId", s(holdClaimId));
+            holdItem.put("cpId", s(donation.getCpId()));
+            holdItem.put("itemType", s(capture.itemType()));
+            holdItem.put("shelterId", s(capture.shelterId()));
+            holdItem.put("shelterItemKey", s(capture.shelterId() + "#" + capture.itemType()));
+            holdItem.put("qty", n(capture.captureQty()));
+            holdItem.put("status", s(ClaimStatus.HOLD.name()));
+            holdItem.put("activeExpiryPk", s("ACTIVE"));
+            holdItem.put("partialNotifySent", AttributeValue.fromBool(false));
+            holdItem.put("requestVersion", n(0));
+            holdItem.put("version", n(1));
+            holdItem.put("createdAt", s(nowIso));
+            holdItem.put("updatedAt", s(nowIso));
+            holdItem.put("expiresAt", n(capture.holdExpiresAtEpoch()));
+            holdItem.put("createdAtClaimId", s(nowIso + "#" + holdClaimId));
+            holdItem.put("statusCreatedAtClaimId", s(ClaimStatus.HOLD.name() + "#" + nowIso + "#" + holdClaimId));
+
+            txItems.add(TransactWriteItem.builder().put(Put.builder()
+                    .tableName(tableNames.claims())
+                    .conditionExpression("attribute_not_exists(claimId)")
+                    .item(holdItem)
+                    .build()).build());
+
+            txItems.add(TransactWriteItem.builder().update(Update.builder()
+                    .tableName(tableNames.shelterRequests())
+                    .key(Map.of(
+                            "shelterId", s(capture.shelterId()),
+                            "itemType", s(capture.itemType())))
+                    .updateExpression("SET inTransit = inTransit + :qty, remainingNeed = remainingNeed - :qty, updatedAt = :now, #v = if_not_exists(#v, :zero) + :one")
+                    .conditionExpression("attribute_exists(shelterId) AND #status = :open AND remainingNeed >= :qty")
+                    .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
+                    .expressionAttributeValues(Map.of(
+                            ":open", s("OPEN"),
+                            ":qty", n(capture.captureQty()),
+                            ":now", s(nowIso),
+                            ":zero", n(0),
+                            ":one", n(1)))
+                    .build()).build());
+
+            txItems.add(StockLedgerItems.putItem(
+                    tableNames.stockLedger(),
+                    donation.getCpId(),
+                    capture.itemType(),
+                    LedgerEventType.CLAIMED,
+                    capture.captureQty(),
+                    confirmedBy,
+                    holdClaimId,
+                    "AUTO_CAPTURE_HOLD",
+                    now));
+        }
+
         txExecutor.execute(TransactWriteItemsRequest.builder()
-                .transactItems(
-                        TransactWriteItem.builder().update(updateDonation).build(), // index 0
-                        stockUpdate,                                                // index 1
-                        ledgerPut                                                   // index 2
-                )
+                .transactItems(txItems)
                 .build());
     }
 

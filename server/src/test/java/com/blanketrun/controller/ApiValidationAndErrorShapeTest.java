@@ -3,6 +3,8 @@ package com.blanketrun.controller;
 import com.blanketrun.exception.ConflictException;
 import com.blanketrun.exception.GlobalExceptionHandler;
 import com.blanketrun.exception.NotFoundException;
+import com.blanketrun.security.SecurityConfig;
+import com.blanketrun.service.ClusterService;
 import com.blanketrun.service.CollectionPointService;
 import com.blanketrun.service.ShelterService;
 import com.blanketrun.service.StockService;
@@ -11,6 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -28,7 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {CollectionPointController.class, ShelterController.class})
-@Import(GlobalExceptionHandler.class)
+@Import({GlobalExceptionHandler.class, SecurityConfig.class})
+@WithMockUser(username = "coord-1", roles = {"INVENTORY_MANAGER", "DONOR", "SHELTER"})
 class ApiValidationAndErrorShapeTest {
 
     private static final String VALID_IDEMPOTENCY_KEY = "550e8400-e29b-41d4-a716-446655440000";
@@ -44,6 +49,12 @@ class ApiValidationAndErrorShapeTest {
 
     @MockitoBean
     private ShelterService shelterService;
+
+    @MockitoBean
+    private ClusterService clusterService;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
 
     @Test
     void postDonation_qtyExceedsMax_returns400ValidationErrorShape() throws Exception {

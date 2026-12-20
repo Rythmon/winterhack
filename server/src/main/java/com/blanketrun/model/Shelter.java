@@ -14,7 +14,10 @@ public class Shelter {
     private String contact;
     private String shelterUserId;
     private Integer urgency;
+    private String clusterId;
+    private String clusterAssignedAt;
     private String createdAt;
+    private String updatedAt;
 
     public Shelter() {
     }
@@ -44,6 +47,15 @@ public class Shelter {
     public Integer getUrgency() { return urgency; }
     public void setUrgency(Integer urgency) { this.urgency = urgency; }
 
+    public String getClusterId() { return clusterId; }
+    public void setClusterId(String clusterId) { this.clusterId = clusterId; }
+
+    public String getClusterAssignedAt() { return clusterAssignedAt; }
+    public void setClusterAssignedAt(String clusterAssignedAt) { this.clusterAssignedAt = clusterAssignedAt; }
+
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
+
+    public String getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
 }

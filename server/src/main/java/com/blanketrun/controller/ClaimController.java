@@ -4,6 +4,7 @@ import com.blanketrun.dto.ClaimResponse;
 import com.blanketrun.dto.CreateClaimRequest;
 import com.blanketrun.exception.ApiError;
 import com.blanketrun.repository.IdempotencyKeys;
+import com.blanketrun.security.CurrentActor;
 import com.blanketrun.service.ClaimService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -17,6 +18,8 @@ import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -63,15 +66,15 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('VOLUNTEER')")
     @PostMapping
     public ResponseEntity<ClaimResponse> createClaim(
-            @Parameter(description = "Volunteer actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId,
+            Authentication authentication,
             @Parameter(description = "Unique UUID per claim attempt", required = true)
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
             @Valid @RequestBody CreateClaimRequest request) {
 
-        String actor = requireActorId(actorId);
+        String actor = CurrentActor.id(authentication);
         UUID idempotencyKey = IdempotencyKeys.parseOrThrow(idempotencyKeyHeader);
         long reqVersion = request.requestVersion() != null ? request.requestVersion() : 0L;
 
@@ -89,7 +92,7 @@ public class ClaimController {
 
     @Operation(
             summary = "Approve a requested claim (COORDINATOR)",
-            description = "Transitions REQUESTED -> CLAIMED, reserves stock and shelter request need, resets expiresAt to now + 30m, and logs CLAIMED to ledger."
+            description = "Transitions REQUESTED -> CLAIMED, reserves stock and shelter request need, resets expiresAt to now + 24h, sets activeExpiryPk=ACTIVE, and logs CLAIMED to ledger."
     )
     @ApiResponses({
             @ApiResponse(
@@ -117,12 +120,12 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @PostMapping("/{claimId}/approve")
     public ResponseEntity<ClaimResponse> approve(
             @PathVariable String claimId,
-            @Parameter(description = "Coordinator actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.approve(claimId, requireActorId(actorId))));
+            Authentication authentication) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.approve(claimId, CurrentActor.id(authentication))));
     }
 
     @Operation(
@@ -155,12 +158,12 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @PostMapping("/{claimId}/decline")
     public ResponseEntity<ClaimResponse> decline(
             @PathVariable String claimId,
-            @Parameter(description = "Coordinator actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.decline(claimId, requireActorId(actorId))));
+            Authentication authentication) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.decline(claimId, CurrentActor.id(authentication))));
     }
 
     @Operation(summary = "List claims for the current volunteer (VOLUNTEER)")
@@ -178,12 +181,11 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('VOLUNTEER')")
     @GetMapping("/mine")
-    public ResponseEntity<List<ClaimResponse>> getMyClaims(
-            @Parameter(description = "Volunteer actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
+    public ResponseEntity<List<ClaimResponse>> getMyClaims(Authentication authentication) {
         return ResponseEntity.ok(
-                claimService.listByVolunteer(requireActorId(actorId)).stream()
+                claimService.listByVolunteer(CurrentActor.id(authentication)).stream()
                         .map(ClaimResponse::from)
                         .toList());
     }
@@ -244,12 +246,12 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('VOLUNTEER')")
     @PostMapping("/{claimId}/pickup")
     public ResponseEntity<ClaimResponse> pickup(
             @PathVariable String claimId,
-            @Parameter(description = "Volunteer actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.pickup(claimId, requireActorId(actorId))));
+            Authentication authentication) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.pickup(claimId, CurrentActor.id(authentication))));
     }
 
     @Operation(
@@ -288,12 +290,12 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('VOLUNTEER')")
     @PostMapping("/{claimId}/deliver")
     public ResponseEntity<ClaimResponse> deliver(
             @PathVariable String claimId,
-            @Parameter(description = "Volunteer actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.deliver(claimId, requireActorId(actorId))));
+            Authentication authentication) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.deliver(claimId, CurrentActor.id(authentication))));
     }
 
     @Operation(
@@ -332,26 +334,20 @@ public class ClaimController {
                             schema = @Schema(implementation = ApiError.class))
             )
     })
+    @PreAuthorize("hasRole('VOLUNTEER')")
     @PostMapping("/{claimId}/cancel")
     public ResponseEntity<ClaimResponse> cancel(
             @PathVariable String claimId,
-            @Parameter(description = "Volunteer actor ID", required = true)
-            @RequestHeader("X-Actor-Id") String actorId) {
-        return ResponseEntity.ok(ClaimResponse.from(claimService.cancel(claimId, requireActorId(actorId))));
+            Authentication authentication) {
+        return ResponseEntity.ok(ClaimResponse.from(claimService.cancel(claimId, CurrentActor.id(authentication))));
     }
 
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @Operation(summary = "List claims (optionally filtered by status, e.g. REQUESTED)")
     @GetMapping
     public List<ClaimResponse> listClaims(
-            @Parameter(description = "Optional ClaimStatus filter (e.g. REQUESTED, CLAIMED, PICKED_UP, DELIVERED)")
+            @Parameter(description = "Optional ClaimStatus filter (e.g. REQUESTED, HOLD, CLAIMED, PICKED_UP, DELIVERED)")
             @RequestParam(required = false) String status) {
         return claimService.listClaims(status);
-    }
-
-    private static String requireActorId(String actorId) {
-        if (actorId == null || actorId.isBlank()) {
-            throw new IllegalArgumentException("X-Actor-Id header is required");
-        }
-        return actorId.trim();
     }
 }

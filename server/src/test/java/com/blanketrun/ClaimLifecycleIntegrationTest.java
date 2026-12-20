@@ -100,7 +100,7 @@ class ClaimLifecycleIntegrationTest {
                 .andReturnJson();
         assertThat(claimed.get("expiresAt").asLong())
                 .isGreaterThanOrEqualTo(originalExpiresAt)
-                .isLessThanOrEqualTo(Instant.now().plus(Duration.ofMinutes(30)).getEpochSecond() + 5);
+                .isLessThanOrEqualTo(Instant.now().plus(Duration.ofHours(24)).getEpochSecond() + 5);
 
         assertStockInvariants(cpId, ITEM_TYPE, 0, 10, 0, 10);
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 10, 0, 10, "OPEN");

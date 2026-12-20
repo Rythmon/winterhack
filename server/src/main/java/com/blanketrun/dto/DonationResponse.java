@@ -15,7 +15,10 @@ public record DonationResponse(
         String confirmedAt,
         String confirmedBy,
         Double latitude,
-        Double longitude
+        Double longitude,
+        boolean autoCaptureHolds,
+        Integer capturedQty,
+        Integer routedToAvailable
 ) {
     public static DonationResponse from(Donation d) {
         return new DonationResponse(
@@ -31,7 +34,10 @@ public record DonationResponse(
                 d.getConfirmedAt(),
                 d.getConfirmedBy(),
                 d.getLatitude(),
-                d.getLongitude()
+                d.getLongitude(),
+                Boolean.TRUE.equals(d.getAutoCaptureHolds()),
+                d.getCapturedQty(),
+                d.getRoutedToAvailable()
         );
     }
 }

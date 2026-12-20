@@ -1,0 +1,41 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BlanketRunNewTablesAndIndexesCrud",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchGetItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_Donations",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_Donations/index/*",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_DonationRequests",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_DonationRequests/index/*",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_CommunityRequests",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_CommunityRuns"
+      ]
+    },
+    {
+      "Sid": "BlanketRunExistingTablesConditionCheck",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_Stock",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_ShelterRequests",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_Claims",
+        "arn:aws:dynamodb:ap-southeast-2:902785551026:table/BlanketRun_Idempotency"
+      ]
+    }
+  ]
+}
