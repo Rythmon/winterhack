@@ -10,6 +10,10 @@ const TEST_LOCATIONS = [
   { id: 'pune-station', label: 'Pune Station area, Pune', latitude: 18.5279785, longitude: 73.8723975 },
   { id: 'iiit-allahabad', label: 'IIIT Allahabad, Prayagraj', latitude: 25.4299625, longitude: 81.7721885 },
   { id: 'mnnit-allahabad', label: 'MNNIT Allahabad, Prayagraj', latitude: 25.49275, longitude: 81.86386 },
+  { id: 'junction', label: 'Prayagraj Junction, Station Rd', latitude: 25.4448, longitude: 81.8256 },
+  { id: 'sangam', label: 'Sangam Parade Ground, Daraganj', latitude: 25.4310, longitude: 81.8840 },
+  { id: 'naini', label: 'Naini ADA Colony, Prayagraj', latitude: 25.3880, longitude: 81.8690 },
+  { id: 'katra', label: 'Katra Crossing, Old Katra', latitude: 25.4623, longitude: 81.8490 },
 ];
 
 export default function ShelterNeedsPage({ volunteerOnly = false }) {
