@@ -5,6 +5,7 @@ import com.blanketrun.dto.CreateClaimRequest;
 import com.blanketrun.exception.ApiError;
 import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.service.ClaimService;
+import com.blanketrun.exception.ConflictException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -16,6 +17,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import com.blanketrun.security.CurrentActor;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -23,6 +25,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -31,6 +34,14 @@ import java.util.UUID;
 public class ClaimController {
 
     private final ClaimService claimService;
+
+    @Value("${workflow.canonical-enabled:false}")
+    private boolean canonicalWorkflowEnabled;
+
+    private void requireLegacyWorkflow() {
+        if (canonicalWorkflowEnabled) throw new ConflictException("LEGACY_FLOW_DISABLED",
+                "Use the current runs workflow", Map.of());
+    }
 
     public ClaimController(ClaimService claimService) {
         this.claimService = claimService;
@@ -74,6 +85,7 @@ public class ClaimController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKeyHeader,
             @Valid @RequestBody CreateClaimRequest request) {
 
+        requireLegacyWorkflow();
         String actor = CurrentActor.id(authentication);
         UUID idempotencyKey = IdempotencyKeys.parseOrThrow(idempotencyKeyHeader);
         long reqVersion = request.requestVersion() != null ? request.requestVersion() : 0L;
@@ -125,6 +137,7 @@ public class ClaimController {
     public ResponseEntity<ClaimResponse> approve(
             @PathVariable String claimId,
             Authentication authentication) {
+        requireLegacyWorkflow();
         return ResponseEntity.ok(ClaimResponse.from(claimService.approve(claimId, CurrentActor.id(authentication))));
     }
 

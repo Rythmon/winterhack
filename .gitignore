@@ -4,6 +4,7 @@
 *.class
 .mvn/timing.properties
 **/src/main/resources/application-local.properties
+!server/src/main/resources/application-local.properties
 
 # AWS SAM & Secrets
 .aws-sam/

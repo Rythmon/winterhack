@@ -1397,6 +1397,11 @@ a {
     border-radius: 3px;
 }
 
+.pin--donor {
+    background: #806b52;
+    border-radius: 50% 50% 3px 3px;
+}
+
 .pin--shelter {
     background: var(--accent);
     border-radius: 50%;

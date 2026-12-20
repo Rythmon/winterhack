@@ -86,6 +86,12 @@ def _build_config_from_event(payload: Dict[str, Any]) -> OptimizerConfig:
 def lambda_handler(event: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
     """AWS Lambda entrypoint for advisory batch & truck optimization."""
     payload = _parse_event_body(event)
+    if payload.get("action") == "ALLOCATE_COMMUNITY":
+        from lambdas.optimizer_lambda.community import allocate_community
+        result = allocate_community(payload)
+        if _is_http_proxy_event(event):
+            return {"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": json.dumps(result)}
+        return result
 
     # Reject any attempt by a caller/coordinator to override locked transport rates or truck specs
     attempted_overrides = sorted(k for k in _FORBIDDEN_RATE_KEYS if k in payload and payload[k] is not None)

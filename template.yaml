@@ -8,6 +8,49 @@ Globals:
     MemorySize: 1024
 
 Resources:
+  BlanketRunWorkflowTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: BlanketRun_Workflow
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: g1pk
+          AttributeType: S
+        - AttributeName: g1sk
+          AttributeType: S
+        - AttributeName: g3pk
+          AttributeType: S
+        - AttributeName: g3sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: g1-index
+          KeySchema:
+            - AttributeName: g1pk
+              KeyType: HASH
+            - AttributeName: g1sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: g3-index
+          KeySchema:
+            - AttributeName: g3pk
+              KeyType: HASH
+            - AttributeName: g3sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
   BlanketRunHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -50,6 +93,8 @@ Resources:
         Variables:
           COGNITO_USER_POOL_ID: ap-southeast-2_mE0t7kv1Y
           COGNITO_CLIENT_ID: 1v5fcj2r8t1k053ivf8504mtae
+          DYNAMODB_TABLE_WORKFLOW: BlanketRun_Workflow
+          WORKFLOW_CANONICAL_ENABLED: 'true'
       Policies:
         - DynamoDBCrudPolicy:
             TableName: BlanketRun_CollectionPoints
@@ -73,6 +118,23 @@ Resources:
             TableName: BlanketRun_CommunityRequests
         - DynamoDBCrudPolicy:
             TableName: BlanketRun_CommunityRuns
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BlanketRunWorkflowTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Workflow/index/*
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !GetAtt OptimizerLambda.Arn
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminRemoveUserFromGroup
+              Resource: !Sub arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/ap-southeast-2_mE0t7kv1Y
       Events:
         ProxyApi:
           Type: HttpApi

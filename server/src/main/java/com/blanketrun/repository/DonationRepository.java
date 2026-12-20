@@ -128,9 +128,14 @@ public class DonationRepository {
         if (donation.getRequestId() != null) {
             donationItem.put("requestId", s(donation.getRequestId()));
         }
+        if (donation.getShortageId() != null) {
+            donationItem.put("shortageId", s(donation.getShortageId()));
+        }
         if (donation.getNote() != null && !donation.getNote().isBlank()) {
             donationItem.put("note", s(donation.getNote()));
         }
+        if (donation.getLatitude() != null) donationItem.put("latitude", AttributeValue.fromN(donation.getLatitude().toString()));
+        if (donation.getLongitude() != null) donationItem.put("longitude", AttributeValue.fromN(donation.getLongitude().toString()));
 
         Put putDonation = Put.builder()
                 .tableName(tableNames.donations())

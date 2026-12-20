@@ -62,13 +62,13 @@ function RouteMap({ matches, selected, origin, hubs: hubList }) {
     const aShelter = selected?.shelter;
 
     hubs.forEach((h) =>
-      L.marker(pos(h), { icon: pinIcon('hub', aHub && idOf(h) === idOf(aHub)) })
-        .bindPopup(`<strong>${esc(h.name)}</strong><br/>${esc(h.address)}<br/><span style="color:#6d7783">Pickup hub</span>`)
+      L.marker(pos(h), { icon: pinIcon(h.kind === 'DONOR' ? 'donor' : 'hub', aHub && idOf(h) === idOf(aHub)) })
+        .bindPopup(`<strong>${esc(h.name)}</strong><br/>${esc(h.address)}<br/><span style="color:#6d7783">${h.kind === 'DONOR' ? 'Donor pickup' : 'Collection hub'}</span>`)
         .addTo(g),
     );
     shelters.forEach((s) =>
-      L.marker(pos(s), { icon: pinIcon('shelter', aShelter && idOf(s) === idOf(aShelter)) })
-        .bindPopup(`<strong>${esc(s.name)}</strong><br/>${esc(s.address)}<br/><span style="color:#6d7783">Shelter</span>`)
+      L.marker(pos(s), { icon: pinIcon(s.kind === 'HUB' ? 'hub' : 'shelter', aShelter && idOf(s) === idOf(aShelter)) })
+        .bindPopup(`<strong>${esc(s.name)}</strong><br/>${esc(s.address)}<br/><span style="color:#6d7783">${s.kind === 'HUB' ? 'Collection hub' : 'Shelter'}</span>`)
         .addTo(g),
     );
     if (origin) {
@@ -94,6 +94,7 @@ function RouteMap({ matches, selected, origin, hubs: hubList }) {
       <div className="map-box" ref={box} style={{ height: 430 }} />
       <div className="map-legend">
         <span><i className="pin pin--you" style={{ display: 'inline-block' }} /> You</span>
+        <span><i className="pin pin--donor" style={{ display: 'inline-block' }} /> Donor</span>
         <span><i className="pin pin--hub" style={{ display: 'inline-block' }} /> Pickup hub</span>
         <span><i className="pin pin--shelter" style={{ display: 'inline-block' }} /> Shelter</span>
       </div>
@@ -174,9 +175,10 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
 
   const areas = useMemo(() => {
     const seen = new Map();
-    (matches ?? []).forEach((m) => m.collectionPoint && seen.set(idOf(m.collectionPoint), m.collectionPoint));
+    (hubs ?? []).forEach((hub) => seen.set(idOf(hub), hub));
+    (matches ?? []).forEach((m) => m.kind !== 'DONOR_PICKUP' && m.collectionPoint && seen.set(idOf(m.collectionPoint), m.collectionPoint));
     return [...seen.values()];
-  }, [matches]);
+  }, [matches, hubs]);
 
   const selected = ranked.find((m) => matchKey(m) === selectedKey) ?? null;
 
@@ -236,7 +238,7 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
       <PageHead
         eyebrow="Nearby runs"
         title={contributeOnly ? 'Runs you can support' : 'Runs you can take'}
-        lede={contributeOnly ? 'Promise an amount to support a run. No payment is collected here.' : 'Pickups close to you, matched to shelters that need them. The inventory manager approves run requests.'}
+        lede={contributeOnly ? 'Promise an amount to support a run. No payment is collected here.' : 'Pick up listed clothes from donors for a hub, or carry hub stock to a shelter. The inventory manager approves run requests.'}
       />
 
       {!contributeOnly && <LocationBar geo={geo} areas={areas} />}
@@ -325,7 +327,7 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
                       </div>
                       <div>
                         <div className="metric-val num">
-                          {Number(m.distanceKm).toFixed(1)}
+                          {m.distanceKm == null ? '–' : Number(m.distanceKm).toFixed(1)}
                           <span className="metric-unit">km</span>
                         </div>
                         <div className="metric-cap">Run</div>

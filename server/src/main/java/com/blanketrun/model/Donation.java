@@ -15,6 +15,7 @@ public class Donation {
     private String status;
     private String donorId;
     private String requestId;
+    private String shortageId;
     private String note;
     private String createdAt;
     private String confirmedAt;
@@ -45,6 +46,9 @@ public class Donation {
 
     public String getRequestId() { return requestId; }
     public void setRequestId(String requestId) { this.requestId = requestId; }
+
+    public String getShortageId() { return shortageId; }
+    public void setShortageId(String shortageId) { this.shortageId = shortageId; }
 
     public String getNote() { return note; }
     public void setNote(String note) { this.note = note; }

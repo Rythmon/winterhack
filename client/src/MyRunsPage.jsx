@@ -57,7 +57,7 @@ export default function MyRunsPage() {
 
   return (
     <>
-      <PageHead eyebrow="My runs" title="Your deliveries" lede="Requested runs appear here. After manager approval, pick up at the hub and mark each step as you go.">
+      <PageHead eyebrow="My runs" title="Your deliveries" lede="Requested runs appear here. After manager approval, collect from the donor or hub and mark each step as you go.">
         <Link to="/runs" className="btn">Find runs</Link>
       </PageHead>
       {(error || notice) && <div style={{ marginBottom: 20 }}><Banner kind={notice?.kind ?? 'err'} onClose={notice ? () => setNotice(null) : undefined}>{notice?.text ?? error}</Banner></div>}
@@ -86,7 +86,7 @@ export default function MyRunsPage() {
                 </div>
                 <RouteStops from={r.collectionPoint} to={r.shelter} />
                 {canonicalFlowEnabled && stat(r) === 'IN_TRANSIT' && <div className="form-row" style={{ marginTop: 12 }}>
-                  <div className="field"><label className="label" htmlFor={`received-${r.id}`}>Received by (if known)</label><input id={`received-${r.id}`} className="input" value={deliveryDetails[r.id]?.receivedBy ?? ''} onChange={(event) => setDeliveryDetails((current) => ({ ...current, [r.id]: { ...current[r.id], receivedBy: event.target.value } }))} placeholder="Shelter contact" /></div>
+                  <div className="field"><label className="label" htmlFor={`received-${r.id}`}>Received by (if known)</label><input id={`received-${r.id}`} className="input" value={deliveryDetails[r.id]?.receivedBy ?? ''} onChange={(event) => setDeliveryDetails((current) => ({ ...current, [r.id]: { ...current[r.id], receivedBy: event.target.value } }))} placeholder={r.kind === 'DONOR_PICKUP' ? 'Hub manager' : 'Shelter contact'} /></div>
                   <div className="field"><label className="label" htmlFor={`delivery-note-${r.id}`}>Delivery note</label><input id={`delivery-note-${r.id}`} className="input" value={deliveryDetails[r.id]?.note ?? ''} onChange={(event) => setDeliveryDetails((current) => ({ ...current, [r.id]: { ...current[r.id], note: event.target.value } }))} placeholder="Where the items were handed over" /></div>
                 </div>}
                 <div className="match-actions">

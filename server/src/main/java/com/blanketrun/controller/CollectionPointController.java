@@ -8,6 +8,9 @@ import com.blanketrun.exception.ApiError;
 import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.service.CollectionPointService;
 import com.blanketrun.service.StockService;
+import com.blanketrun.service.WorkflowService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -31,12 +34,17 @@ import java.util.List;
 @Tag(name = "Collection Points")
 public class CollectionPointController {
 
+    private static final Logger log = LoggerFactory.getLogger(CollectionPointController.class);
+
     private final CollectionPointService collectionPointService;
     private final StockService stockService;
+    private final WorkflowService workflowService;
 
-    public CollectionPointController(CollectionPointService collectionPointService, StockService stockService) {
+    public CollectionPointController(CollectionPointService collectionPointService, StockService stockService,
+                                     WorkflowService workflowService) {
         this.collectionPointService = collectionPointService;
         this.stockService = stockService;
+        this.workflowService = workflowService;
     }
 
     @Operation(summary = "List all collection points with stock summary")
@@ -106,7 +114,14 @@ public class CollectionPointController {
         String actorId = CurrentActor.id(authentication);
         String normalizedKey = IdempotencyKeys.parseOrThrow(idempotencyKey).toString();
 
+        workflowService.validateShortage(request.shortageId(), request.itemType().name());
+
         StockService.DonationResult result = stockService.addDonation(cpId, request, actorId, normalizedKey);
+        try {
+            workflowService.createDonorPickupRun(result.donation().donationId());
+        } catch (RuntimeException e) {
+            log.error("Donation {} saved, but donor pickup run creation needs retry", result.donation().donationId(), e);
+        }
 
         HttpStatus status = result.replayed() ? HttpStatus.OK : HttpStatus.CREATED;
         return ResponseEntity.status(status).body(result.donation());
