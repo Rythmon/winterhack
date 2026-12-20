@@ -31,7 +31,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         DonationController.class,
         ClaimController.class,
         ShelterController.class,
-        VolunteerDonationRequestController.class
+        VolunteerDonationRequestController.class,
+        OptimizerController.class,
+        AdminOpsController.class
 })
 @Import(SecurityConfig.class)
 class CognitoSecurityTest {
@@ -56,6 +58,12 @@ class CognitoSecurityTest {
 
     @MockBean
     private VolunteerDonationRequestService volunteerDonationRequestService;
+
+    @MockBean
+    private ClusterService clusterService;
+
+    @MockBean
+    private OptimizationService optimizationService;
 
     private static Jwt tokenWithRole(String sub, String group, String shelterId) {
         return Jwt.withTokenValue("mock-jwt")
@@ -96,6 +104,31 @@ class CognitoSecurityTest {
         mvc.perform(get("/dashboard")
                         .with(jwt().jwt(tokenWithRole("mgr-1", "INVENTORY_MANAGER", null))
                                 .authorities(() -> "ROLE_INVENTORY_MANAGER")))
+                .andExpect(status().isOk());
+
+        // New Lambda endpoints must also enforce INVENTORY_MANAGER role
+        mvc.perform(post("/optimizer/plan")
+                        .with(jwt().jwt(tokenWithRole("vol-1", "VOLUNTEER", null))
+                                .authorities(() -> "ROLE_VOLUNTEER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/shelters/sh-own/assign-cluster")
+                        .with(jwt().jwt(tokenWithRole("sh-user", "SHELTER", "sh-own"))
+                                .authorities(() -> "ROLE_SHELTER")))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/admin/sweeper/run")
+                        .with(jwt().jwt(tokenWithRole("donor-1", "DONOR", null))
+                                .authorities(() -> "ROLE_DONOR")))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/optimizer/plan")
+                        .with(jwt().jwt(tokenWithRole("mgr-1", "INVENTORY_MANAGER", null))
+                                .authorities(() -> "ROLE_INVENTORY_MANAGER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
                 .andExpect(status().isOk());
     }
 

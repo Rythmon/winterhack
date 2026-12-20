@@ -186,6 +186,9 @@ public class ClaimRepository {
                         .build())
                 .build();
 
+        String createdAtClaimId = claim.getCreatedAt() + "#" + claim.getClaimId();
+        String statusCreatedAtClaimId = ClaimStatus.REQUESTED.name() + "#" + createdAtClaimId;
+
         TransactWriteItem claimPut = TransactWriteItem.builder()
                 .put(Put.builder()
                         .tableName(tableNames.claims())
@@ -204,8 +207,8 @@ public class ClaimRepository {
                                 Map.entry("createdAt", s(claim.getCreatedAt())),
                                 Map.entry("updatedAt", s(claim.getUpdatedAt())),
                                 Map.entry("expiresAt", n(claim.getExpiresAt())),
-                                Map.entry("createdAtClaimId", s(claim.getCreatedAt() + "#" + claim.getClaimId())),
-                                Map.entry("statusCreatedAtClaimId", s(ClaimStatus.REQUESTED.name() + "#" + claim.getCreatedAt() + "#" + claim.getClaimId()))
+                                Map.entry("createdAtClaimId", s(createdAtClaimId)),
+                                Map.entry("statusCreatedAtClaimId", s(statusCreatedAtClaimId))
                         ))
                         .build())
                 .build();
@@ -231,16 +234,17 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :claimed, updatedAt = :now, expiresAt = :expiresAt, activeExpiryPk = :activePk, statusCreatedAtClaimId = :scid, #v = #v + :one")
+                        .updateExpression("SET #status = :claimed, statusCreatedAtClaimId = :scid, updatedAt = :now, expiresAt = :expiresAt, activeExpiryPk = :activePk, partialNotifySent = :false, #v = #v + :one REMOVE shelterRequestReconciled")
                         .conditionExpression("attribute_exists(claimId) AND #status = :requested")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":claimed", s(ClaimStatus.CLAIMED.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.CLAIMED)),
                                 ":requested", s(ClaimStatus.REQUESTED.name()),
                                 ":now", s(nowIso),
                                 ":expiresAt", n(expiresEpoch),
                                 ":activePk", s("ACTIVE"),
-                                ":scid", s(ClaimStatus.CLAIMED.name() + "#" + claim.getCreatedAt() + "#" + claim.getClaimId()),
+                                ":false", AttributeValue.fromBool(false),
                                 ":one", n(1)))
                         .build())
                 .build();
@@ -297,11 +301,12 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :declined, updatedAt = :now, updatedBy = :actor, #v = #v + :one")
+                        .updateExpression("SET #status = :declined, statusCreatedAtClaimId = :scid, updatedAt = :now, updatedBy = :actor, #v = #v + :one")
                         .conditionExpression("attribute_exists(claimId) AND #status = :requested")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":declined", s(ClaimStatus.DECLINED.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.DECLINED)),
                                 ":requested", s(ClaimStatus.REQUESTED.name()),
                                 ":now", s(nowIso),
                                 ":actor", s(actorId),
@@ -321,11 +326,12 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :cancelled, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
+                        .updateExpression("SET #status = :cancelled, statusCreatedAtClaimId = :scid, updatedAt = :now, #v = #v + :one")
                         .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status = :requested")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":cancelled", s(ClaimStatus.CANCELLED.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.CANCELLED)),
                                 ":requested", s(ClaimStatus.REQUESTED.name()),
                                 ":actor", s(actorId),
                                 ":now", s(nowIso),
@@ -345,12 +351,14 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :pickedUp, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
-                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status = :claimed AND expiresAt >= :nowEpoch")
+                        .updateExpression("SET #status = :pickedUp, statusCreatedAtClaimId = :scid, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
+                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND (#status = :claimed OR #status = :hold) AND expiresAt >= :nowEpoch")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":pickedUp", s(ClaimStatus.PICKED_UP.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.PICKED_UP)),
                                 ":claimed", s(ClaimStatus.CLAIMED.name()),
+                                ":hold", s(ClaimStatus.HOLD.name()),
                                 ":actor", s(actorId),
                                 ":now", s(nowIso),
                                 ":nowEpoch", n(now.getEpochSecond()),
@@ -380,14 +388,17 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :delivered, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
-                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status = :pickedUp")
+                        .updateExpression("SET #status = :delivered, statusCreatedAtClaimId = :scid, updatedAt = :now, deliveredAtEpoch = :deliveredAtEpoch, #v = #v + :one REMOVE activeExpiryPk")
+                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND (#status = :pickedUp OR #status = :needsReview)")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":delivered", s(ClaimStatus.DELIVERED.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.DELIVERED)),
                                 ":pickedUp", s(ClaimStatus.PICKED_UP.name()),
+                                ":needsReview", s(ClaimStatus.NEEDS_REVIEW.name()),
                                 ":actor", s(actorId),
                                 ":now", s(nowIso),
+                                ":deliveredAtEpoch", n(now.getEpochSecond()),
                                 ":one", n(1)))
                         .build())
                 .build();
@@ -452,13 +463,16 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :cancelled, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
-                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status IN (:claimed, :pickedUp)")
+                        .updateExpression("SET #status = :cancelled, statusCreatedAtClaimId = :scid, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
+                        .conditionExpression("attribute_exists(claimId) AND volunteerId = :actor AND #status IN (:hold, :claimed, :pickedUp, :needsReview)")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":cancelled", s(ClaimStatus.CANCELLED.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.CANCELLED)),
+                                ":hold", s(ClaimStatus.HOLD.name()),
                                 ":claimed", s(ClaimStatus.CLAIMED.name()),
                                 ":pickedUp", s(ClaimStatus.PICKED_UP.name()),
+                                ":needsReview", s(ClaimStatus.NEEDS_REVIEW.name()),
                                 ":actor", s(actorId),
                                 ":now", s(nowIso),
                                 ":one", n(1)))
@@ -478,12 +492,15 @@ public class ClaimRepository {
                 .update(Update.builder()
                         .tableName(tableNames.claims())
                         .key(Map.of("claimId", s(claim.getClaimId())))
-                        .updateExpression("SET #status = :expired, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk")
-                        .conditionExpression("attribute_exists(claimId) AND #status = :claimed AND expiresAt <= :nowEpoch")
+                        .updateExpression("SET #status = :expired, statusCreatedAtClaimId = :scid, shelterRequestReconciled = :true, updatedAt = :now, #v = #v + :one REMOVE activeExpiryPk, previousStatus, rerouteSuggestion, cooldownEligibleAt")
+                        .conditionExpression("attribute_exists(claimId) AND (#status = :claimed OR #status = :hold) AND expiresAt <= :nowEpoch")
                         .expressionAttributeNames(Map.of("#status", "status", "#v", "version"))
                         .expressionAttributeValues(Map.of(
                                 ":expired", s(ClaimStatus.EXPIRED.name()),
+                                ":scid", s(statusCreatedAtClaimId(claim, ClaimStatus.EXPIRED)),
                                 ":claimed", s(ClaimStatus.CLAIMED.name()),
+                                ":hold", s(ClaimStatus.HOLD.name()),
+                                ":true", AttributeValue.fromBool(true),
                                 ":now", s(nowIso),
                                 ":nowEpoch", n(now.getEpochSecond()),
                                 ":one", n(1)))
@@ -494,18 +511,58 @@ public class ClaimRepository {
     }
 
     /**
-     * When the sweeper is deployed, do only the ShelterRequests reconciliation.
+     * When the Python backorder_sweeper_lambda expires a claim, it only updates Claims + Stock + StockLedger.
+     * This method idempotently reconciles BlanketRun_ShelterRequests (inTransit / remainingNeed) exactly once
+     * via a 2-item TransactWriteItems guarded by shelterRequestReconciled.
      */
-    public void reconcileShelterRequestOnExpiry(Claim claim) {
+    public boolean reconcileShelterRequestOnExpiry(Claim claim) {
+        return reconcileShelterRequestOnExpiry(claim.getClaimId(), claim.getShelterId(), claim.getItemType(), claim.getQty(), Instant.now());
+    }
+
+    public boolean reconcileShelterRequestOnExpiry(String claimId, String shelterId, String itemType, int qty, Instant now) {
+        if (qty <= 0) {
+            return false;
+        }
+        String nowIso = Timestamps.format(now);
+        TransactWriteItem claimGuard = TransactWriteItem.builder()
+                .update(Update.builder()
+                        .tableName(tableNames.claims())
+                        .key(Map.of("claimId", s(claimId)))
+                        .updateExpression("SET shelterRequestReconciled = :true, updatedAt = :now, #v = if_not_exists(#v, :zero) + :one REMOVE activeExpiryPk")
+                        .conditionExpression("attribute_exists(claimId) AND #st = :expired AND (attribute_not_exists(shelterRequestReconciled) OR shelterRequestReconciled = :false)")
+                        .expressionAttributeNames(Map.of("#st", "status", "#v", "version"))
+                        .expressionAttributeValues(Map.of(
+                                ":expired", s(ClaimStatus.EXPIRED.name()),
+                                ":true", AttributeValue.fromBool(true),
+                                ":false", AttributeValue.fromBool(false),
+                                ":now", s(nowIso),
+                                ":zero", n(0),
+                                ":one", n(1)))
+                        .build())
+                .build();
+
+        TransactWriteItem requestUpdate = TransactWriteItem.builder()
+                .update(Update.builder()
+                        .tableName(tableNames.shelterRequests())
+                        .key(Map.of("shelterId", s(shelterId), "itemType", s(itemType)))
+                        .updateExpression("SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty, updatedAt = :now, #v = if_not_exists(#v, :zero) + :one")
+                        .conditionExpression("attribute_exists(shelterId) AND inTransit >= :qty")
+                        .expressionAttributeNames(Map.of("#v", "version"))
+                        .expressionAttributeValues(Map.of(
+                                ":qty", n(qty),
+                                ":now", s(nowIso),
+                                ":zero", n(0),
+                                ":one", n(1)))
+                        .build())
+                .build();
+
         try {
-            dynamoDbClient.updateItem(UpdateItemRequest.builder()
-                    .tableName(tableNames.shelterRequests())
-                    .key(Map.of("shelterId", s(claim.getShelterId()), "itemType", s(claim.getItemType())))
-                    .updateExpression("SET inTransit = inTransit - :qty, remainingNeed = remainingNeed + :qty")
-                    .conditionExpression("attribute_exists(shelterId) AND inTransit >= :qty")
-                    .expressionAttributeValues(Map.of(":qty", n(claim.getQty())))
+            txExecutor.execute(TransactWriteItemsRequest.builder()
+                    .transactItems(List.of(claimGuard, requestUpdate))
                     .build());
-        } catch (ConditionalCheckFailedException ignored) {
+            return true;
+        } catch (software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException ignored) {
+            return false;
         }
     }
 
@@ -549,6 +606,11 @@ public class ClaimRepository {
         return TransactWriteItemsRequest.builder()
                 .transactItems(List.of(claimUpdate, stockUpdate, requestUpdate, ledgerPut))
                 .build();
+    }
+
+    private static String statusCreatedAtClaimId(Claim claim, ClaimStatus newStatus) {
+        String createdAt = claim.getCreatedAt() == null ? "" : claim.getCreatedAt();
+        return newStatus.name() + "#" + createdAt + "#" + claim.getClaimId();
     }
 
     private static AttributeValue s(String val) {

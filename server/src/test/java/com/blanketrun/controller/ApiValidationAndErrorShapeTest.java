@@ -4,6 +4,7 @@ import com.blanketrun.exception.ConflictException;
 import com.blanketrun.exception.GlobalExceptionHandler;
 import com.blanketrun.exception.NotFoundException;
 import com.blanketrun.security.SecurityConfig;
+import com.blanketrun.service.ClusterService;
 import com.blanketrun.service.CollectionPointService;
 import com.blanketrun.service.ShelterService;
 import com.blanketrun.service.StockService;
@@ -48,6 +49,9 @@ class ApiValidationAndErrorShapeTest {
 
     @MockitoBean
     private ShelterService shelterService;
+
+    @MockitoBean
+    private ClusterService clusterService;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;

@@ -168,6 +168,7 @@ def ensure_tables(client: Any) -> None:
                 {"AttributeName": "activeExpiryPk", "AttributeType": "S"},
                 {"AttributeName": "expiresAt", "AttributeType": "N"},
                 {"AttributeName": "cpId", "AttributeType": "S"},
+                {"AttributeName": "status", "AttributeType": "S"},
                 {"AttributeName": "statusCreatedAtClaimId", "AttributeType": "S"},
                 {"AttributeName": "shelterItemKey", "AttributeType": "S"},
                 {"AttributeName": "volunteerId", "AttributeType": "S"},
@@ -178,6 +179,14 @@ def ensure_tables(client: Any) -> None:
                     "IndexName": "active-expiry-index",
                     "KeySchema": [
                         {"AttributeName": "activeExpiryPk", "KeyType": "HASH"},
+                        {"AttributeName": "expiresAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+                {
+                    "IndexName": "status-expires-index",
+                    "KeySchema": [
+                        {"AttributeName": "status", "KeyType": "HASH"},
                         {"AttributeName": "expiresAt", "KeyType": "RANGE"},
                     ],
                     "Projection": {"ProjectionType": "ALL"},
@@ -237,6 +246,76 @@ def ensure_tables(client: Any) -> None:
             "BillingMode": "PAY_PER_REQUEST",
             "KeySchema": [{"AttributeName": "scopedKey", "KeyType": "HASH"}],
             "AttributeDefinitions": [{"AttributeName": "scopedKey", "AttributeType": "S"}],
+        },
+        {
+            "TableName": "BlanketRun_Donations",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "donationId", "KeyType": "HASH"}],
+            "AttributeDefinitions": [
+                {"AttributeName": "donationId", "AttributeType": "S"},
+                {"AttributeName": "cpId", "AttributeType": "S"},
+                {"AttributeName": "donorId", "AttributeType": "S"},
+                {"AttributeName": "createdAt", "AttributeType": "S"},
+            ],
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": "cpId-index",
+                    "KeySchema": [
+                        {"AttributeName": "cpId", "KeyType": "HASH"},
+                        {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+                {
+                    "IndexName": "donorId-index",
+                    "KeySchema": [
+                        {"AttributeName": "donorId", "KeyType": "HASH"},
+                        {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+            ],
+        },
+        {
+            "TableName": "BlanketRun_DonationRequests",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "requestId", "KeyType": "HASH"}],
+            "AttributeDefinitions": [
+                {"AttributeName": "requestId", "AttributeType": "S"},
+                {"AttributeName": "volunteerId", "AttributeType": "S"},
+                {"AttributeName": "status", "AttributeType": "S"},
+                {"AttributeName": "createdAt", "AttributeType": "S"},
+            ],
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": "volunteerId-index",
+                    "KeySchema": [
+                        {"AttributeName": "volunteerId", "KeyType": "HASH"},
+                        {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+                {
+                    "IndexName": "status-index",
+                    "KeySchema": [
+                        {"AttributeName": "status", "KeyType": "HASH"},
+                        {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                },
+            ],
+        },
+        {
+            "TableName": "BlanketRun_CommunityRequests",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "id", "KeyType": "HASH"}],
+            "AttributeDefinitions": [{"AttributeName": "id", "AttributeType": "S"}],
+        },
+        {
+            "TableName": "BlanketRun_CommunityRuns",
+            "BillingMode": "PAY_PER_REQUEST",
+            "KeySchema": [{"AttributeName": "id", "KeyType": "HASH"}],
+            "AttributeDefinitions": [{"AttributeName": "id", "AttributeType": "S"}],
         },
     ]
 

@@ -22,6 +22,9 @@ public class Donation {
     private String confirmedBy;
     private Double latitude;
     private Double longitude;
+    private Boolean autoCaptureHolds;
+    private Integer capturedQty;
+    private Integer routedToAvailable;
 
     @DynamoDbPartitionKey
     public String getDonationId() { return donationId; }
@@ -68,4 +71,13 @@ public class Donation {
 
     public Double getLongitude() { return longitude; }
     public void setLongitude(Double longitude) { this.longitude = longitude; }
+
+    public Boolean getAutoCaptureHolds() { return autoCaptureHolds; }
+    public void setAutoCaptureHolds(Boolean autoCaptureHolds) { this.autoCaptureHolds = autoCaptureHolds; }
+
+    public Integer getCapturedQty() { return capturedQty; }
+    public void setCapturedQty(Integer capturedQty) { this.capturedQty = capturedQty; }
+
+    public Integer getRoutedToAvailable() { return routedToAvailable; }
+    public void setRoutedToAvailable(Integer routedToAvailable) { this.routedToAvailable = routedToAvailable; }
 }

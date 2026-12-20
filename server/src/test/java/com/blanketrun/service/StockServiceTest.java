@@ -12,7 +12,13 @@ import com.blanketrun.repository.CollectionPointRepository;
 import com.blanketrun.repository.DonationRepository;
 import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.repository.IdempotencyRepository;
+import com.blanketrun.repository.ShelterRepository;
+import com.blanketrun.repository.ShelterRequestRepository;
 import com.blanketrun.repository.StockRepository;
+import com.blanketrun.model.RequestStatus;
+import com.blanketrun.model.Shelter;
+import com.blanketrun.model.ShelterRequest;
+import com.blanketrun.model.Stock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -52,6 +58,15 @@ class StockServiceTest {
 
     @Mock
     private IdempotencyRepository idempotencyRepository;
+
+    @Mock
+    private ShelterRepository shelterRepository;
+
+    @Mock
+    private ShelterRequestRepository shelterRequestRepository;
+
+    @Mock
+    private UrgencyPolicyEngine urgencyPolicyEngine;
 
     @InjectMocks
     private StockService stockService;
@@ -286,6 +301,49 @@ class StockServiceTest {
 
         assertThat(response.status()).isEqualTo(DonationStatus.RECEIVED.name());
         assertThat(response.confirmedBy()).isEqualTo("coord-1");
+    }
+
+    @Test
+    void confirmDonation_autoCaptureHolds_capturesAndRoutesOverflow() {
+        Donation pending = donation("don-auto", "cp-1", "BLANKET", 40, DonationStatus.SUBMITTED, "donor-1");
+        pending.setAutoCaptureHolds(true);
+
+        Shelter s3 = new Shelter();
+        s3.setShelterId("sh-crit");
+        s3.setUrgency(3);
+        ShelterRequest r3 = new ShelterRequest();
+        r3.setShelterId("sh-crit");
+        r3.setItemType(ItemType.BLANKET);
+        r3.setNeeded(30);
+        r3.setInTransit(0);
+        r3.setFulfilled(0);
+        r3.setRemainingNeed(30);
+        r3.setStatus(RequestStatus.OPEN);
+        r3.setUpdatedAt("2026-12-19T06:00:00Z");
+
+        UrgencyPolicyEngine realPolicy = UrgencyPolicyEngine.defaultEngine();
+        StockService svc = new StockService(
+                collectionPointRepository,
+                stockRepository,
+                donationRepository,
+                idempotencyRepository,
+                shelterRepository,
+                shelterRequestRepository,
+                realPolicy);
+
+        when(donationRepository.findById("don-auto")).thenReturn(Optional.of(pending));
+        when(stockRepository.findByKey("cp-1", "BLANKET")).thenReturn(Optional.empty());
+        when(shelterRepository.findAll()).thenReturn(List.of(s3));
+        when(shelterRequestRepository.findByStatus("OPEN")).thenReturn(List.of(r3));
+
+        DonationResponse response = svc.confirmDonation("don-auto", "coord-1");
+
+        // Level 3: Rule 1 = floor(40 * 0.90) = 36, Rule 2 = floor(30 * 0.80) = 24 -> captures 24, overflow 16
+        assertThat(response.status()).isEqualTo(DonationStatus.RECEIVED.name());
+        assertThat(response.autoCaptureHolds()).isTrue();
+        assertThat(response.capturedQty()).isEqualTo(24);
+        assertThat(response.routedToAvailable()).isEqualTo(16);
+        verify(donationRepository).confirmDonationWithAutoCapture(eq(pending), eq("coord-1"), any(Instant.class), any());
     }
 
     @Test

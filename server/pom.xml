@@ -19,6 +19,7 @@
         <aws.sdk.version>2.60.2</aws.sdk.version>
         <serverless.container.version>2.1.6</serverless.container.version>
         <springdoc.version>2.10.2</springdoc.version>
+        <lambda.events.version>3.14.0</lambda.events.version>
     </properties>
 
     <dependencyManagement>
@@ -105,6 +106,11 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>url-connection-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.amazonaws</groupId>
+            <artifactId>aws-lambda-java-events</artifactId>
+            <version>${lambda.events.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

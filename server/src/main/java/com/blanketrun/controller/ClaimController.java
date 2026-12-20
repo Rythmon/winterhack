@@ -4,6 +4,7 @@ import com.blanketrun.dto.ClaimResponse;
 import com.blanketrun.dto.CreateClaimRequest;
 import com.blanketrun.exception.ApiError;
 import com.blanketrun.repository.IdempotencyKeys;
+import com.blanketrun.security.CurrentActor;
 import com.blanketrun.service.ClaimService;
 import com.blanketrun.exception.ConflictException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -104,7 +105,7 @@ public class ClaimController {
 
     @Operation(
             summary = "Approve a requested claim (COORDINATOR)",
-            description = "Transitions REQUESTED -> CLAIMED, reserves stock and shelter request need, resets expiresAt to now + 30m, and logs CLAIMED to ledger."
+            description = "Transitions REQUESTED -> CLAIMED, reserves stock and shelter request need, resets expiresAt to now + 24h, sets activeExpiryPk=ACTIVE, and logs CLAIMED to ledger."
     )
     @ApiResponses({
             @ApiResponse(
@@ -359,7 +360,7 @@ public class ClaimController {
     @Operation(summary = "List claims (optionally filtered by status, e.g. REQUESTED)")
     @GetMapping
     public List<ClaimResponse> listClaims(
-            @Parameter(description = "Optional ClaimStatus filter (e.g. REQUESTED, CLAIMED, PICKED_UP, DELIVERED)")
+            @Parameter(description = "Optional ClaimStatus filter (e.g. REQUESTED, HOLD, CLAIMED, PICKED_UP, DELIVERED)")
             @RequestParam(required = false) String status) {
         return claimService.listClaims(status);
     }

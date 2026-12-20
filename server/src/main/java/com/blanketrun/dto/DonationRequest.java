@@ -38,6 +38,13 @@ public record DonationRequest(
                 this(itemType, qty, note, requestId, latitude, longitude, null);
         }
 
+        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId, Double latitude, Double longitude) {
+                this(itemType, qty, note, requestId, latitude, longitude, Boolean.FALSE);
+        }
+
+        public boolean shouldAutoCaptureHolds() {
+                return Boolean.TRUE.equals(autoCaptureHolds);
+        }
 
         public String normalizedRequestId() {
                 return (requestId == null || requestId.isBlank()) ? null : requestId.trim();

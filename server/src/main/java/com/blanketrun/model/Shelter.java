@@ -17,6 +17,7 @@ public class Shelter {
     private String clusterId;
     private String clusterAssignedAt;
     private String createdAt;
+    private String updatedAt;
 
     public Shelter() {
     }
@@ -54,4 +55,7 @@ public class Shelter {
 
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
+
+    public String getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
 }

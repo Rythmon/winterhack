@@ -11,15 +11,26 @@ public final class ClaimStateMachine {
 
     private static final Map<ClaimStatus, Set<ClaimStatus>> ALLOWED = new EnumMap<>(ClaimStatus.class);
 
-    static {ALLOWED.put(ClaimStatus.REQUESTED, EnumSet.of(
-            ClaimStatus.CLAIMED,
-            ClaimStatus.DECLINED,
-            ClaimStatus.CANCELLED));
+    static {
+        ALLOWED.put(ClaimStatus.REQUESTED, EnumSet.of(
+                ClaimStatus.HOLD,
+                ClaimStatus.CLAIMED,
+                ClaimStatus.DECLINED,
+                ClaimStatus.CANCELLED));
+        ALLOWED.put(ClaimStatus.HOLD, EnumSet.of(
+                ClaimStatus.CLAIMED,
+                ClaimStatus.PICKED_UP,
+                ClaimStatus.CANCELLED,
+                ClaimStatus.EXPIRED));
         ALLOWED.put(ClaimStatus.CLAIMED, EnumSet.of(
                 ClaimStatus.PICKED_UP,
                 ClaimStatus.CANCELLED,
                 ClaimStatus.EXPIRED));
         ALLOWED.put(ClaimStatus.PICKED_UP, EnumSet.of(
+                ClaimStatus.NEEDS_REVIEW,
+                ClaimStatus.DELIVERED,
+                ClaimStatus.CANCELLED));
+        ALLOWED.put(ClaimStatus.NEEDS_REVIEW, EnumSet.of(
                 ClaimStatus.DELIVERED,
                 ClaimStatus.CANCELLED));
         ALLOWED.put(ClaimStatus.DELIVERED, EnumSet.noneOf(ClaimStatus.class));
