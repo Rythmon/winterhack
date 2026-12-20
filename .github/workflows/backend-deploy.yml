@@ -1,0 +1,361 @@
+name: Backend Deploy (AWS Lambda)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'AWS-Service/**'
+      - 'python-lambdas/**'
+      - 'template.yaml'
+      - '.github/workflows/backend-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      deploy_api:
+        description: 'Deploy BlanketRun-ApiFunction (and ClaimsExpiryReconciler if present)'
+        type: boolean
+        default: true
+      deploy_stream_processor:
+        description: 'Deploy BlanketRun-ShelterRequestStreamProcessor'
+        type: boolean
+        default: true
+      deploy_python_lambdas:
+        description: 'Deploy Python Lambdas (Optimizer, ClusterAssigner, BackorderSweeper)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: blanketrun-backend-deploy
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+  EXPECTED_AWS_ACCOUNT: ${{ vars.AWS_ACCOUNT_ID || '902785551026' }}
+
+jobs:
+  detect-changes:
+    name: Detect Changed Backend Services
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      stream_processor: ${{ steps.filter.outputs.stream_processor }}
+      python_lambdas: ${{ steps.filter.outputs.python_lambdas }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "api=${{ inputs.deploy_api }}" >> "$GITHUB_OUTPUT"
+            echo "stream_processor=${{ inputs.deploy_stream_processor }}" >> "$GITHUB_OUTPUT"
+            echo "python_lambdas=${{ inputs.deploy_python_lambdas }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BEFORE="${{ github.event.before }}"
+          AFTER="${{ github.sha }}"
+          if [[ -z "$BEFORE" || "$BEFORE" == "0000000000000000000000000000000000000000" ]]; then
+            echo "Initial push detected; deploying all backend services."
+            echo "api=true" >> "$GITHUB_OUTPUT"
+            echo "stream_processor=true" >> "$GITHUB_OUTPUT"
+            echo "python_lambdas=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git diff --name-only "$BEFORE" "$AFTER")"
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          api=false
+          stream_processor=false
+          python_lambdas=false
+
+          if echo "$CHANGED" | grep -qE '^(server/|template\.yaml$|\.github/workflows/backend-deploy\.yml$)'; then
+            api=true
+          fi
+          if echo "$CHANGED" | grep -qE '^(AWS-Service/|template\.yaml$|\.github/workflows/backend-deploy\.yml$)'; then
+            stream_processor=true
+          fi
+          if echo "$CHANGED" | grep -qE '^(python-lambdas/|template\.yaml$|\.github/workflows/backend-deploy\.yml$)'; then
+            python_lambdas=true
+          fi
+
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "stream_processor=$stream_processor" >> "$GITHUB_OUTPUT"
+          echo "python_lambdas=$python_lambdas" >> "$GITHUB_OUTPUT"
+
+  deploy-api:
+    name: Deploy API & Claims Stream (Java 21)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check AWS OIDC role variable
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [[ -z "$AWS_DEPLOY_ROLE_ARN" ]]; then
+            echo "::error::Repository variable AWS_DEPLOY_ROLE_ARN is not set. See docs/github-deploy.md to configure AWS IAM OIDC."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Validate SAM template
+        run: sam validate --region "$AWS_REGION" --lint --template-file template.yaml
+
+      - name: Run server unit tests
+        run: mvn -B -f server/pom.xml test -Dtest='!*IntegrationTest,!OpenApiExportTest'
+
+      - name: Build Java 21 Lambda artifacts
+        run: |
+          sam build BlanketRunApiFunction --template-file template.yaml
+          sam build ClaimsExpiryStreamFunction --template-file template.yaml
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS account
+        run: |
+          ACTUAL_ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$ACTUAL_ACCOUNT" != "$EXPECTED_AWS_ACCOUNT" ]]; then
+            echo "::error::Expected AWS account $EXPECTED_AWS_ACCOUNT but got $ACTUAL_ACCOUNT"
+            exit 1
+          fi
+
+      - name: Deploy BlanketRun-ApiFunction and ClaimsExpiryReconciler
+        shell: bash
+        run: |
+          deploy_java_fn() {
+            local build_dir="$1"
+            local fn_name="$2"
+            local required="$3"
+            local zip_path="/tmp/${fn_name}.zip"
+
+            if ! aws lambda get-function --function-name "$fn_name" --region "$AWS_REGION" >/dev/null 2>&1; then
+              if [[ "$required" == "true" ]]; then
+                echo "::error::Lambda function $fn_name not found in $AWS_REGION."
+                exit 1
+              fi
+              echo "::warning::Lambda function $fn_name not found in $AWS_REGION; skipping."
+              return 0
+            fi
+
+            rm -f "$zip_path"
+            (cd "$build_dir" && zip -qr "$zip_path" .)
+            echo "Deploying $fn_name ($(du -h "$zip_path" | cut -f1))..."
+
+            aws lambda update-function-code \
+              --function-name "$fn_name" \
+              --zip-file "fileb://${zip_path}" \
+              --region "$AWS_REGION" >/dev/null
+            aws lambda wait function-updated --function-name "$fn_name" --region "$AWS_REGION"
+
+            if aws lambda get-alias --function-name "$fn_name" --name live --region "$AWS_REGION" >/dev/null 2>&1; then
+              NEW_VER="$(aws lambda publish-version \
+                --function-name "$fn_name" \
+                --description "GitHub Actions ${GITHUB_SHA::7}" \
+                --region "$AWS_REGION" \
+                --query Version --output text)"
+              aws lambda wait published-version-active --function-name "$fn_name" --qualifier "$NEW_VER" --region "$AWS_REGION"
+              aws lambda update-alias \
+                --function-name "$fn_name" \
+                --name live \
+                --function-version "$NEW_VER" \
+                --region "$AWS_REGION" >/dev/null
+              echo "Updated $fn_name alias 'live' -> version $NEW_VER"
+            else
+              echo "Updated $fn_name (\$LATEST)"
+            fi
+          }
+
+          deploy_java_fn ".aws-sam/build/BlanketRunApiFunction" "BlanketRun-ApiFunction" "true"
+          deploy_java_fn ".aws-sam/build/ClaimsExpiryStreamFunction" "BlanketRun-ClaimsExpiryReconciler" "false"
+
+      - name: Smoke check /health
+        if: vars.API_BASE_URL != ''
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          URL="${API_BASE_URL%/}/health"
+          echo "Checking $URL ..."
+          curl --fail --silent --show-error --retry 4 --retry-delay 3 --retry-all-errors "$URL"
+          echo
+
+  deploy-stream-processor:
+    name: Deploy Shelter Stream Processor (Java 17)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.stream_processor == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check AWS OIDC role variable
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [[ -z "$AWS_DEPLOY_ROLE_ARN" ]]; then
+            echo "::error::Repository variable AWS_DEPLOY_ROLE_ARN is not set. See docs/github-deploy.md to configure AWS IAM OIDC."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Test and package shaded Lambda JAR
+        run: ./AWS-Service/mvnw -B -f AWS-Service/pom.xml package -DexcludedGroups=aws-integration
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS account
+        run: |
+          ACTUAL_ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$ACTUAL_ACCOUNT" != "$EXPECTED_AWS_ACCOUNT" ]]; then
+            echo "::error::Expected AWS account $EXPECTED_AWS_ACCOUNT but got $ACTUAL_ACCOUNT"
+            exit 1
+          fi
+
+      - name: Deploy BlanketRun-ShelterRequestStreamProcessor
+        shell: bash
+        run: |
+          FN_NAME="BlanketRun-ShelterRequestStreamProcessor"
+          JAR_PATH="$(find AWS-Service/target -maxdepth 1 -name '*-lambda.jar' | head -n 1)"
+          if [[ -z "$JAR_PATH" || ! -f "$JAR_PATH" ]]; then
+            echo "::error::Shaded lambda JAR not found under AWS-Service/target/"
+            exit 1
+          fi
+
+          if ! aws lambda get-function --function-name "$FN_NAME" --region "$AWS_REGION" >/dev/null 2>&1; then
+            echo "::error::Lambda function $FN_NAME not found in $AWS_REGION."
+            exit 1
+          fi
+
+          echo "Deploying $FN_NAME from $JAR_PATH ($(du -h "$JAR_PATH" | cut -f1))..."
+          aws lambda update-function-code \
+            --function-name "$FN_NAME" \
+            --zip-file "fileb://${JAR_PATH}" \
+            --region "$AWS_REGION" >/dev/null
+          aws lambda wait function-updated --function-name "$FN_NAME" --region "$AWS_REGION"
+
+          if aws lambda get-alias --function-name "$FN_NAME" --name live --region "$AWS_REGION" >/dev/null 2>&1; then
+            NEW_VER="$(aws lambda publish-version \
+              --function-name "$FN_NAME" \
+              --description "GitHub Actions ${GITHUB_SHA::7}" \
+              --region "$AWS_REGION" \
+              --query Version --output text)"
+            aws lambda wait published-version-active --function-name "$FN_NAME" --qualifier "$NEW_VER" --region "$AWS_REGION"
+            aws lambda update-alias \
+              --function-name "$FN_NAME" \
+              --name live \
+              --function-version "$NEW_VER" \
+              --region "$AWS_REGION" >/dev/null
+            echo "Updated $FN_NAME alias 'live' -> version $NEW_VER"
+          else
+            echo "Updated $FN_NAME (\$LATEST)"
+          fi
+
+  deploy-python-lambdas:
+    name: Deploy Python Lambdas (ARM64)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.python_lambdas == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check AWS OIDC role variable
+        env:
+          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [[ -z "$AWS_DEPLOY_ROLE_ARN" ]]; then
+            echo "::error::Repository variable AWS_DEPLOY_ROLE_ARN is not set. See docs/github-deploy.md to configure AWS IAM OIDC."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Python Lambda unit tests
+        working-directory: python-lambdas
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Package Python Lambdas ZIP
+        working-directory: python-lambdas
+        run: |
+          zip -qr /tmp/blanketrun-python-lambdas.zip lambdas shared -x '*/__pycache__/*' '*.pyc'
+          ls -lh /tmp/blanketrun-python-lambdas.zip
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS account
+        run: |
+          ACTUAL_ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$ACTUAL_ACCOUNT" != "$EXPECTED_AWS_ACCOUNT" ]]; then
+            echo "::error::Expected AWS account $EXPECTED_AWS_ACCOUNT but got $ACTUAL_ACCOUNT"
+            exit 1
+          fi
+
+      - name: Update Python Lambda functions
+        shell: bash
+        run: |
+          for fn_name in \
+            BlanketRun-OptimizerLambda \
+            BlanketRun-ClusterAssignerLambda \
+            BlanketRun-BackorderSweeperLambda; do
+            if ! aws lambda get-function --function-name "$fn_name" --region "$AWS_REGION" >/dev/null 2>&1; then
+              echo "::warning::Lambda function $fn_name not found in $AWS_REGION; skipping."
+              continue
+            fi
+            echo "Deploying $fn_name..."
+            aws lambda update-function-code \
+              --function-name "$fn_name" \
+              --zip-file fileb:///tmp/blanketrun-python-lambdas.zip \
+              --region "$AWS_REGION" >/dev/null
+            aws lambda wait function-updated --function-name "$fn_name" --region "$AWS_REGION"
+
+            if aws lambda get-alias --function-name "$fn_name" --name live --region "$AWS_REGION" >/dev/null 2>&1; then
+              NEW_VER="$(aws lambda publish-version \
+                --function-name "$fn_name" \
+                --description "GitHub Actions ${GITHUB_SHA::7}" \
+                --region "$AWS_REGION" \
+                --query Version --output text)"
+              aws lambda wait published-version-active --function-name "$fn_name" --qualifier "$NEW_VER" --region "$AWS_REGION"
+              aws lambda update-alias \
+                --function-name "$fn_name" \
+                --name live \
+                --function-version "$NEW_VER" \
+                --region "$AWS_REGION" >/dev/null
+              echo "Updated $fn_name alias 'live' -> version $NEW_VER"
+            else
+              echo "Updated $fn_name (\$LATEST)"
+            fi
+          done
