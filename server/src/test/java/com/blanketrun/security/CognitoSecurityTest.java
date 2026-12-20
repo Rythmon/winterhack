@@ -65,6 +65,12 @@ class CognitoSecurityTest {
     @MockBean
     private OptimizationService optimizationService;
 
+    @MockBean
+    private WorkflowService workflowService;
+
+    @MockBean
+    private WorkflowExtrasService workflowExtrasService;
+
     private static Jwt tokenWithRole(String sub, String group, String shelterId) {
         return Jwt.withTokenValue("mock-jwt")
                 .header("alg", "RS256")
