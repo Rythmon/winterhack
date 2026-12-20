@@ -149,7 +149,15 @@ public class WorkflowExtrasService {
     }
 
     public List<Map<String, Object>> pendingReports() {
-        return store.index("g1-index", "REPORT#PENDING").stream().map(Row::data).toList();
+        return reportsByStatus("PENDING");
+    }
+
+    public List<Map<String, Object>> reportsByStatus(String status) {
+        String normalized = status == null || status.isBlank() ? "PENDING" : status.trim().toUpperCase();
+        if (!List.of("PENDING", "VERIFIED", "DISPUTED", "RESOLVED").contains(normalized)) {
+            throw new IllegalArgumentException("Invalid delivery report status");
+        }
+        return store.index("g1-index", "REPORT#" + normalized).stream().map(Row::data).toList();
     }
 
     public void confirmDonorDropoff(String donationId, String manager) {

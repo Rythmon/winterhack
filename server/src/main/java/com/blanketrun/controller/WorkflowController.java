@@ -95,7 +95,9 @@ public class WorkflowController {
 
     @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @GetMapping("/delivery-reports")
-    public List<Map<String, Object>> reports() { return extras.pendingReports(); }
+    public List<Map<String, Object>> reports(@RequestParam(required = false, defaultValue = "PENDING") String status) {
+        return extras.reportsByStatus(status);
+    }
 
     @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @PostMapping("/delivery-reports/{reportId}/decision")

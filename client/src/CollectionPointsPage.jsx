@@ -2,6 +2,11 @@ import { useState } from 'react';
 import { api } from './api';
 import { Banner, Empty, Icon, PageHead, SkeletonRows, fmt, itemLabel, useLoad } from './ui.jsx';
 
+const stockBreakdown = (summary = {}) => Object.entries(summary)
+  .filter(([, quantity]) => Number(quantity) > 0)
+  .map(([type, quantity]) => `${itemLabel(type)}: ${fmt(quantity)}`)
+  .join(' · ');
+
 export default function CollectionPointsPage() {
   const { data: hubs, error } = useLoad(() => api.getCollectionPoints(), []);
   const [selId, setSelId] = useState(null);
@@ -26,7 +31,7 @@ export default function CollectionPointsPage() {
               {hubs.map((h) => (
                 <li key={h.id}>
                   <button type="button" className="select-row" aria-current={String(h.id) === String(selId)} onClick={() => open(h)}>
-                    <span className="row-main"><span className="row-title">{h.name}</span><span className="row-sub">{h.address}</span></span>
+                    <span className="row-main"><span className="row-title">{h.name}</span><span className="row-sub">{h.address}</span><span className="row-sub">{stockBreakdown(h.stockSummary) || 'No confirmed stock'}</span></span>
                     <span className="row-end"><span className="num strong">{fmt(h.totalStock)}</span><span className="row-unit">in stock</span></span>
                   </button>
                 </li>

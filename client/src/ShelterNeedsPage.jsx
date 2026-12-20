@@ -4,6 +4,12 @@ import DestinationMap from './DestinationMap.jsx';
 import { Banner, Empty, Icon, ITEM_TYPES, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
 
 const TEST_LOCATIONS = [
+  { id: 'fc-road', label: 'FC Road, Pune', latitude: 18.5204, longitude: 73.8415 },
+  { id: 'kothrud', label: 'Kothrud, Pune', latitude: 18.5074, longitude: 73.8077 },
+  { id: 'nigdi', label: 'Nigdi, Pune', latitude: 18.6575, longitude: 73.7705 },
+  { id: 'pune-station', label: 'Pune Station area, Pune', latitude: 18.5279785, longitude: 73.8723975 },
+  { id: 'iiit-allahabad', label: 'IIIT Allahabad, Prayagraj', latitude: 25.4299625, longitude: 81.7721885 },
+  { id: 'mnnit-allahabad', label: 'MNNIT Allahabad, Prayagraj', latitude: 25.49275, longitude: 81.86386 },
   { id: 'junction', label: 'Prayagraj Junction, Station Rd', latitude: 25.4448, longitude: 81.8256 },
   { id: 'sangam', label: 'Sangam Parade Ground, Daraganj', latitude: 25.4310, longitude: 81.8840 },
   { id: 'naini', label: 'Naini ADA Colony, Prayagraj', latitude: 25.3880, longitude: 81.8690 },
@@ -113,7 +119,7 @@ export default function ShelterNeedsPage({ volunteerOnly = false }) {
               }} placeholder="Address or landmark" required />
               <label className="label" htmlFor="need-test-location" style={{ marginTop: 12 }}>Test location</label>
               <select id="need-test-location" className="select" value={selectedLocation} onChange={(e) => chooseTestLocation(e.target.value)}>
-                <option value="">Choose one of four locations</option>
+                <option value="">Choose a location</option>
                 {TEST_LOCATIONS.map((location) => <option key={location.id} value={location.id}>{location.label}</option>)}
               </select>
             </div>
