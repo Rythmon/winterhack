@@ -140,6 +140,8 @@ export const api = {
   getMatches: async ({ lat, lng, radiusKm } = {}) => rows(await request(`/runs/nearby${query({ lat, lng, radiusKm })}`)).map(mapRun),
   getTakenRuns: async () => rows(await request('/runs/public?status=TAKEN,IN_TRANSIT'))
     .filter((run) => ['TAKEN', 'IN_TRANSIT'].includes(String(run.status).toUpperCase())).map(mapRun),
+  getCompletedRuns: async () => rows(await request('/runs/public?status=DELIVERED'))
+    .filter((run) => String(run.status).toUpperCase() === 'DELIVERED').map(mapRun),
   requestRun: (run) => request(`/runs/${encodeURIComponent(run.id)}/requests`, {
     method: 'POST', headers: { 'Idempotency-Key': uuid() }, body: '{}',
   }),
@@ -150,7 +152,7 @@ export const api = {
     return request(`/runs/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(details) });
   },
   backOffRun: (id) => request(`/runs/${encodeURIComponent(id)}/backoff`, { method: 'POST' }),
-  getRunRequests: async () => rows(await request('/run-requests')).map((entry) => ({
+  getRunRequests: async (status = 'PENDING') => rows(await request(`/run-requests?status=${encodeURIComponent(status)}`)).map((entry) => ({
     ...mapRun(entry.run ?? entry),
     id: entry.requestId ?? entry.id,
     runId: entry.runId ?? entry.run?.runId,

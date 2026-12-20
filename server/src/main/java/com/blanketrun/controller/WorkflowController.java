@@ -51,7 +51,9 @@ public class WorkflowController {
 
     @PreAuthorize("hasAnyRole('DONOR', 'VOLUNTEER')")
     @GetMapping("/runs/public")
-    public List<Map<String, Object>> publicRuns() { return service.publicRuns(); }
+    public List<Map<String, Object>> publicRuns(@RequestParam(required = false) String status) {
+        return service.publicRuns(status);
+    }
 
     @PreAuthorize("hasRole('VOLUNTEER')")
     @GetMapping("/runs/mine")
@@ -65,7 +67,9 @@ public class WorkflowController {
 
     @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @GetMapping("/run-requests")
-    public List<Map<String, Object>> runRequests() { return service.requestInbox(); }
+    public List<Map<String, Object>> runRequests(@RequestParam(required = false, defaultValue = "PENDING") String status) {
+        return service.runRequests(status);
+    }
 
     @PreAuthorize("hasRole('INVENTORY_MANAGER')")
     @PostMapping("/run-requests/{requestId}/decision")

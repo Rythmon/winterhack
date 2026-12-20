@@ -330,9 +330,23 @@ public class WorkflowService {
     }
 
     public List<Map<String, Object>> publicRuns() {
+        return publicRuns(null);
+    }
+
+    public List<Map<String, Object>> publicRuns(String status) {
+        List<String> statuses;
+        if (status == null || status.isBlank()) statuses = List.of("TAKEN", "IN_TRANSIT");
+        else {
+            statuses = java.util.Arrays.stream(status.toUpperCase().split(","))
+                    .map(String::trim).toList();
+            if (statuses.stream().anyMatch(value -> !List.of("TAKEN", "IN_TRANSIT", "DELIVERED").contains(value))) {
+                throw new IllegalArgumentException("Invalid public run status");
+            }
+        }
         List<Map<String, Object>> out = new ArrayList<>();
-        out.addAll(store.index("g1-index", "RUN#TAKEN").stream().map(Row::data).toList());
-        out.addAll(store.index("g1-index", "RUN#IN_TRANSIT").stream().map(Row::data).toList());
+        for (String value : statuses) {
+            out.addAll(store.index("g1-index", "RUN#" + value).stream().map(Row::data).toList());
+        }
         return out;
     }
 
@@ -365,6 +379,20 @@ public class WorkflowService {
     }
 
     public List<Map<String, Object>> requestInbox() {
+        return runRequests("PENDING");
+    }
+
+    public List<Map<String, Object>> runRequests(String status) {
+        String normalized = status == null || status.isBlank() ? "PENDING" : status.trim().toUpperCase();
+        if (!List.of("PENDING", "APPROVED").contains(normalized)) {
+            throw new IllegalArgumentException("Invalid run request status");
+        }
+        if ("APPROVED".equals(normalized)) {
+            return store.index("g1-index", "REQUEST#APPROVED").stream()
+                    .map(Row::data)
+                    .sorted(Comparator.comparing(value -> str(value, "decidedAt")))
+                    .toList();
+        }
         return store.index("g1-index", "REQUEST#PENDING").stream()
                 .filter(row -> {
                     Row run = store.get(row.pk(), "META");

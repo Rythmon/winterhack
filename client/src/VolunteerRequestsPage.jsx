@@ -3,7 +3,14 @@ import { api } from './api';
 import { Banner, Empty, PageHead, RouteStops, SkeletonRows, Urgency, fmt, itemLabel, timeAgo, useLoad } from './ui.jsx';
 
 export default function VolunteerRequestsPage() {
-  const { data: reqs, error, setData } = useLoad(() => api.getRunRequests(), []);
+  const { data, error, setData, reload } = useLoad(async () => {
+    const [pending, approved] = await Promise.all([
+      api.getRunRequests('PENDING'), api.getRunRequests('APPROVED'),
+    ]);
+    return { pending, approved };
+  }, [], { pending: [], approved: [] });
+  const reqs = data?.pending;
+  const approved = data?.approved ?? [];
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
 
@@ -11,8 +18,14 @@ export default function VolunteerRequestsPage() {
     setBusy(`${r.id}:${decision}`);
     setNotice(null);
     try {
-      await api.decideRunRequest(r.id, decision);
-      setData((list) => list.filter((x) => x.id !== r.id));
+      const result = await api.decideRunRequest(r.id, decision);
+      setData((current) => ({
+        ...current,
+        pending: current.pending.filter((x) => x.id !== r.id),
+        approved: decision === 'APPROVE'
+          ? [...current.approved, { ...r, ...result, id: r.id, status: 'APPROVED' }]
+          : current.approved,
+      }));
       setNotice({
         kind: 'ok',
         text: decision === 'APPROVE'
@@ -30,8 +43,15 @@ export default function VolunteerRequestsPage() {
 
   return (
     <>
-      <PageHead eyebrow="Volunteer requests" title="Runs waiting for approval" lede="Oldest requests appear first. Approve donor pickups and hub deliveries in first come, first served order." />
+      <PageHead eyebrow="Volunteer requests" title="Run approvals" lede="Oldest requests appear first. Approve donor pickups and hub deliveries in first come, first served order.">
+        <button type="button" className="btn" onClick={reload}>Refresh</button>
+      </PageHead>
       {(error || notice) && <div style={{ marginBottom: 20 }}><Banner kind={notice?.kind ?? 'err'} onClose={notice ? () => setNotice(null) : undefined}>{notice?.text ?? error}</Banner></div>}
+
+      <section className="summary-strip" aria-label="Run approval totals">
+        <div><div className="stat-big num">{reqs ? fmt(reqs.length) : '\u2013'}</div><div className="stat-cap">Awaiting approval</div></div>
+        <div><div className="stat-big num" style={{ color: 'var(--ok)' }}>{data ? fmt(approved.length) : '\u2013'}</div><div className="stat-cap">Approved requests</div></div>
+      </section>
 
       {!reqs ? <div className="panel"><SkeletonRows count={3} /></div> : reqs.length === 0 ? (
         <div className="panel"><Empty title="No requests waiting">Volunteer requests will appear here.</Empty></div>
@@ -53,6 +73,17 @@ export default function VolunteerRequestsPage() {
           ))}
         </ul>
       )}
+      {data && approved.length > 0 && <section className="panel" style={{ marginTop: 20 }} aria-label="Approved volunteer requests">
+        <div className="panel-head"><h2 className="panel-title">Approved volunteer requests</h2><span className="panel-meta num">{fmt(approved.length)}</span></div>
+        <ul className="rows rows--stack">{approved.map((r) => <li key={r.id} className="row row--wrap">
+          <div className="row-main">
+            <div className="row-title">{fmt(r.quantity)} &times; {itemLabel(r.itemType)}</div>
+            <div className="row-sub">{r.volunteer?.name ?? r.volunteerId ?? 'Volunteer'}{r.decidedAt ? ` · approved ${timeAgo(r.decidedAt)}` : ''}</div>
+            <RouteStops from={r.collectionPoint} to={r.shelter} />
+          </div>
+          <span className="tag">Approved</span>
+        </li>)}</ul>
+      </section>}
     </>
   );
 }
