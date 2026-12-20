@@ -2,6 +2,7 @@ package com.blanketrun.controller;
 
 import com.blanketrun.dto.DonationResponse;
 import com.blanketrun.exception.ApiError;
+import com.blanketrun.security.CurrentActor;
 import com.blanketrun.service.StockService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;

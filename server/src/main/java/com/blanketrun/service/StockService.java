@@ -8,10 +8,15 @@ import com.blanketrun.exception.NotFoundException;
 import com.blanketrun.model.CollectionPoint;
 import com.blanketrun.model.Donation;
 import com.blanketrun.model.DonationStatus;
+import com.blanketrun.model.Shelter;
+import com.blanketrun.model.ShelterRequest;
+import com.blanketrun.model.Stock;
 import com.blanketrun.repository.CollectionPointRepository;
 import com.blanketrun.repository.DonationRepository;
 import com.blanketrun.repository.IdempotencyKeys;
 import com.blanketrun.repository.IdempotencyRepository;
+import com.blanketrun.repository.ShelterRepository;
+import com.blanketrun.repository.ShelterRequestRepository;
 import com.blanketrun.repository.StockRepository;
 import com.blanketrun.util.Timestamps;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,28 +39,25 @@ public class StockService {
     private final StockRepository stockRepository;
     private final DonationRepository donationRepository;
     private final IdempotencyRepository idempotencyRepository;
-    private final VolunteerDonationRequestService donationRequestService;
+    private final ShelterRepository shelterRepository;
+    private final ShelterRequestRepository shelterRequestRepository;
+    private final UrgencyPolicyEngine urgencyPolicyEngine;
 
-    public StockService(
-            CollectionPointRepository collectionPointRepository,
-            StockRepository stockRepository,
-            DonationRepository donationRepository,
-            IdempotencyRepository idempotencyRepository) {
-        this(collectionPointRepository, stockRepository, donationRepository, idempotencyRepository, null);
-    }
-
-    @Autowired
     public StockService(
             CollectionPointRepository collectionPointRepository,
             StockRepository stockRepository,
             DonationRepository donationRepository,
             IdempotencyRepository idempotencyRepository,
-            VolunteerDonationRequestService donationRequestService) {
+            ShelterRepository shelterRepository,
+            ShelterRequestRepository shelterRequestRepository,
+            UrgencyPolicyEngine urgencyPolicyEngine) {
         this.collectionPointRepository = collectionPointRepository;
         this.stockRepository = stockRepository;
         this.donationRepository = donationRepository;
         this.idempotencyRepository = idempotencyRepository;
-        this.donationRequestService = donationRequestService;
+        this.shelterRepository = shelterRepository;
+        this.shelterRequestRepository = shelterRequestRepository;
+        this.urgencyPolicyEngine = urgencyPolicyEngine;
     }
 
     public List<StockItemResponse> getStockForCollectionPoint(String cpId) {
@@ -148,6 +150,7 @@ public class StockService {
         donation.setNote(request.note());
         donation.setLatitude(request.latitude());
         donation.setLongitude(request.longitude());
+        donation.setAutoCaptureHolds(request.shouldAutoCaptureHolds());
         donation.setCreatedAt(Timestamps.format(now));
 
         try {
@@ -189,8 +192,18 @@ public class StockService {
         }
 
         Instant now = Instant.now();
+        boolean autoCapture = Boolean.TRUE.equals(donation.getAutoCaptureHolds());
         try {
-            donationRepository.confirmDonation(donation, actorId, now);
+            if (autoCapture) {
+                UrgencyPolicyEngine.AutoCapturePlan plan = buildAutoCapturePlan(donation, now.getEpochSecond());
+                donationRepository.confirmDonationWithAutoCapture(donation, actorId, now, plan);
+                donation.setCapturedQty(plan.capturedTotal());
+                donation.setRoutedToAvailable(plan.routedToAvailable());
+            } else {
+                donationRepository.confirmDonation(donation, actorId, now);
+                donation.setCapturedQty(0);
+                donation.setRoutedToAvailable(donation.getQty());
+            }
             donation.setStatus(DonationStatus.RECEIVED.name());
             donation.setConfirmedAt(Timestamps.format(now));
             donation.setConfirmedBy(actorId);
@@ -207,6 +220,30 @@ public class StockService {
             }
             throw ex;
         }
+    }
+
+    private UrgencyPolicyEngine.AutoCapturePlan buildAutoCapturePlan(Donation donation, long nowEpoch) {
+        int existingAvailable = stockRepository.findByKey(donation.getCpId(), donation.getItemType())
+                .map(Stock::getAvailable)
+                .orElse(0);
+        Map<String, Integer> urgencyByShelter = shelterRepository.findAll().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        Shelter::getShelterId,
+                        s -> UrgencyPolicyEngine.normalizeUrgency(s.getUrgency()),
+                        (a, b) -> a));
+        List<UrgencyPolicyEngine.AutoCaptureCandidate> candidates = shelterRequestRepository.findByStatus("OPEN").stream()
+                .filter(req -> req.getItemType() != null && donation.getItemType().equals(req.getItemType().name()))
+                .map(req -> new UrgencyPolicyEngine.AutoCaptureCandidate(
+                        req,
+                        urgencyByShelter.getOrDefault(req.getShelterId(), 2)))
+                .toList();
+        return urgencyPolicyEngine.planDonationAutoCapture(
+                donation.getQty(),
+                donation.getItemType(),
+                candidates,
+                nowEpoch,
+                true,
+                existingAvailable);
     }
 
     private boolean isConditionFailureAt(TransactionCanceledException ex, int index) {

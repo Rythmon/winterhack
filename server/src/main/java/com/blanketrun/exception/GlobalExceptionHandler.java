@@ -45,16 +45,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.badRequest()
                 .body(new ApiError(ex.getCode(), ex.getMessage(), ex.getDetails()));
     }
-    @ExceptionHandler(ForbiddenException.class)
-    public ResponseEntity<ApiError> handleForbidden(ForbiddenException ex) {
+    @ExceptionHandler({ForbiddenException.class, AccessDeniedException.class})
+    public ResponseEntity<ApiError> handleForbidden(RuntimeException ex) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(new ApiError("FORBIDDEN", ex.getMessage(), Map.of()));
     }
 
-    @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException ex) {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(new ApiError("FORBIDDEN", "Access denied", Map.of()));
+    @ExceptionHandler(PythonLambdaException.class)
+    public ResponseEntity<ApiError> handlePythonLambda(PythonLambdaException ex) {
+        HttpStatus status = HttpStatus.resolve(ex.getHttpStatus());
+        if (status == null) {
+            status = HttpStatus.BAD_GATEWAY;
+        }
+        return ResponseEntity.status(status)
+                .body(new ApiError(ex.getCode(), ex.getMessage(), ex.getDetails()));
     }
 
     @ExceptionHandler(DynamoDbException.class)

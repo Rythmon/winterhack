@@ -7,11 +7,15 @@ import com.blanketrun.exception.NotFoundException;
 import com.blanketrun.model.Claim;
 import com.blanketrun.model.ClaimStateMachine;
 import com.blanketrun.model.ClaimStatus;
+import com.blanketrun.model.Shelter;
 import com.blanketrun.model.ShelterRequest;
+import com.blanketrun.model.Stock;
 import com.blanketrun.repository.ClaimRepository;
 import com.blanketrun.repository.IdempotencyRepository;
 import com.blanketrun.repository.IdempotencyRepository.IdempotencyRecord;
+import com.blanketrun.repository.ShelterRepository;
 import com.blanketrun.repository.ShelterRequestRepository;
+import com.blanketrun.repository.StockRepository;
 import com.blanketrun.util.Timestamps;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -32,22 +36,31 @@ import java.util.UUID;
 public class ClaimService {
 
     private static final String CONDITIONAL_CHECK_FAILED = "ConditionalCheckFailed";
-    private static final Duration CLAIM_TTL = Duration.ofMinutes(30);
+    private static final Duration CLAIM_TTL = UrgencyPolicyEngine.HOLD_TTL; // 24h
     private static final Duration REQUEST_QUEUE_TTL = Duration.ofDays(30);
 
     private final ClaimRepository claimRepository;
     private final IdempotencyRepository idempotencyRepository;
     private final ShelterRequestRepository shelterRequestRepository;
+    private final ShelterRepository shelterRepository;
+    private final StockRepository stockRepository;
+    private final UrgencyPolicyEngine urgencyPolicyEngine;
     private final boolean sweeperDeployed;
 
     public ClaimService(
             ClaimRepository claimRepository,
             IdempotencyRepository idempotencyRepository,
             ShelterRequestRepository shelterRequestRepository,
+            ShelterRepository shelterRepository,
+            StockRepository stockRepository,
+            UrgencyPolicyEngine urgencyPolicyEngine,
             @Value("${blanketrun.claims.sweeper-deployed:false}") boolean sweeperDeployed) {
         this.claimRepository = claimRepository;
         this.idempotencyRepository = idempotencyRepository;
         this.shelterRequestRepository = shelterRequestRepository;
+        this.shelterRepository = shelterRepository;
+        this.stockRepository = stockRepository;
+        this.urgencyPolicyEngine = urgencyPolicyEngine;
         this.sweeperDeployed = sweeperDeployed;
     }
 
@@ -108,6 +121,8 @@ public class ClaimService {
         ClaimStateMachine.assertCanTransition(claim.getStatus(), ClaimStatus.CLAIMED);
 
         Instant now = Instant.now();
+        enforcePolicyOnApprove(claim, now.getEpochSecond());
+
         Instant expiresAt = now.plus(CLAIM_TTL);
         try {
             claimRepository.approveClaim(claim, actorId, now, expiresAt);
@@ -210,7 +225,7 @@ public class ClaimService {
 
         Instant now = Instant.now();
         long nowEpoch = now.getEpochSecond();
-        if (claim.getStatus() == ClaimStatus.CLAIMED && nowEpoch > claim.getExpiresAt()) {
+        if ((claim.getStatus() == ClaimStatus.CLAIMED || claim.getStatus() == ClaimStatus.HOLD) && nowEpoch > claim.getExpiresAt()) {
             expireIfNeeded(claim, now);
             throw new ConflictException(
                     "CLAIM_EXPIRED",
@@ -264,7 +279,14 @@ public class ClaimService {
     }
 
     private Claim expireIfNeeded(Claim claim, Instant now) {
-        if (claim.getStatus() != ClaimStatus.CLAIMED || now.getEpochSecond() <= claim.getExpiresAt()) {
+        if (claim.getStatus() == ClaimStatus.EXPIRED
+                && sweeperDeployed
+                && !Boolean.TRUE.equals(claim.getShelterRequestReconciled())) {
+            claimRepository.reconcileShelterRequestOnExpiry(claim);
+            return claimRepository.findByIdConsistent(claim.getClaimId()).orElse(claim);
+        }
+        if ((claim.getStatus() != ClaimStatus.CLAIMED && claim.getStatus() != ClaimStatus.HOLD)
+                || now.getEpochSecond() <= claim.getExpiresAt()) {
             return claim;
         }
         try {
@@ -272,10 +294,74 @@ public class ClaimService {
             return claimRepository.findByIdConsistent(claim.getClaimId()).orElse(claim);
         } catch (TransactionCanceledException ex) {
             Claim fresh = claimRepository.findByIdConsistent(claim.getClaimId()).orElse(claim);
-            if (fresh.getStatus() == ClaimStatus.EXPIRED && sweeperDeployed) {
+            if (fresh.getStatus() == ClaimStatus.EXPIRED
+                    && sweeperDeployed
+                    && !Boolean.TRUE.equals(fresh.getShelterRequestReconciled())) {
                 claimRepository.reconcileShelterRequestOnExpiry(fresh);
             }
             return fresh;
+        }
+    }
+
+    private void enforcePolicyOnApprove(Claim claim, long nowEpoch) {
+        if (!urgencyPolicyEngine.isEnforceCaps()) {
+            return;
+        }
+        int urgency = shelterRepository.findById(claim.getShelterId())
+                .map(Shelter::getUrgency)
+                .map(UrgencyPolicyEngine::normalizeUrgency)
+                .orElse(2);
+
+        // Rule 3: Volunteer active cap M & 48h cooldown (bypassed for Level 3)
+        if (claim.getVolunteerId() != null && !claim.getVolunteerId().isBlank()) {
+            List<Claim> volunteerClaims = claimRepository.findByVolunteerId(claim.getVolunteerId());
+            UrgencyPolicyEngine.VolunteerEligibility eligibility =
+                    urgencyPolicyEngine.evaluateVolunteerEligibility(urgency, volunteerClaims, nowEpoch);
+            if (!eligibility.eligible()) {
+                Map<String, Object> details = new java.util.LinkedHashMap<>();
+                details.put("volunteerId", claim.getVolunteerId());
+                details.put("urgencyLevel", eligibility.urgencyLevel());
+                details.put("activeOrdersCount", eligibility.activeOrdersCount());
+                details.put("maxActiveOrdersM", eligibility.maxActiveOrdersM());
+                details.put("inCooldown", eligibility.inCooldown());
+                if (eligibility.cooldownEndsAtEpoch() != null) {
+                    details.put("cooldownEndsAtEpoch", eligibility.cooldownEndsAtEpoch());
+                }
+                throw new ConflictException(
+                        eligibility.reason(),
+                        "Volunteer is not eligible to take this claim under urgency policy Rule 3",
+                        details);
+            }
+        }
+
+        // Rule 1 (max hub draw %) & Rule 2 (max hold % of shelter demand), combined via min()
+        Stock stock = stockRepository.findByKey(claim.getCpId(), claim.getItemType()).orElse(null);
+        ShelterRequest request = shelterRequestRepository.findByKey(claim.getShelterId(), claim.getItemType()).orElse(null);
+        if (stock != null && request != null && request.getNeeded() != null) {
+            int available = stock.getAvailable() == null ? 0 : stock.getAvailable();
+            int reserved = stock.getReserved() == null ? 0 : stock.getReserved();
+            int hubInitialAvailable = available + reserved;
+            int totalNeed = request.getNeeded();
+            int alreadyHeld = (request.getInTransit() == null ? 0 : request.getInTransit())
+                    + (request.getFulfilled() == null ? 0 : request.getFulfilled());
+
+            int rule1TotalCap = UrgencyPolicyEngine.maxHubDrawQty(hubInitialAvailable, urgency);
+            int rule1Remaining = Math.max(0, Math.min(available, rule1TotalCap - reserved));
+            int rule2TotalCap = UrgencyPolicyEngine.maxHoldDemandQty(totalNeed, urgency);
+            int rule2Remaining = Math.max(0, rule2TotalCap - alreadyHeld);
+            int allowedQty = Math.min(rule1Remaining, rule2Remaining);
+
+            if (claim.getQty() > allowedQty) {
+                throw new ConflictException(
+                        "POLICY_CAP_EXCEEDED",
+                        "Claim quantity exceeds urgency policy allocation cap",
+                        Map.of(
+                                "urgencyLevel", urgency,
+                                "requestedQty", claim.getQty(),
+                                "allowedQty", allowedQty,
+                                "rule1HubDrawCap", rule1TotalCap,
+                                "rule2DemandHoldCap", rule2TotalCap));
+            }
         }
     }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROFILE="${AWS_PROFILE:-anujparihar}"
-REGION="ap-southeast-2"
-EXPECTED_ACCOUNT="902785551026"
+PROFILE="${AWS_PROFILE:-default}"
+REGION="${AWS_REGION:-ap-southeast-2}"
+EXPECTED_ACCOUNT="${AWS_ACCOUNT_ID:-902785551026}"
 
 ACTUAL_ACCOUNT=$(aws sts get-caller-identity --profile "$PROFILE" --region "$REGION" --query Account --output text)
 if [[ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]]; then

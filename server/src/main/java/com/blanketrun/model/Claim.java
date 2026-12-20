@@ -22,6 +22,9 @@ public class Claim {
     private String updatedAt;
     private long expiresAt;
     private String activeExpiryPk;
+    private Boolean partialNotifySent;
+    private Long deliveredAtEpoch;
+    private Boolean shelterRequestReconciled;
     private String createdAtClaimId;
     private String statusCreatedAtClaimId;
 
@@ -107,6 +110,7 @@ public class Claim {
         this.qty = qty;
     }
 
+    @DynamoDbSecondaryPartitionKey(indexNames = "status-expires-index")
     public ClaimStatus getStatus() {
         return status;
     }
@@ -156,7 +160,7 @@ public class Claim {
         this.updatedAt = updatedAt;
     }
 
-    @DynamoDbSecondarySortKey(indexNames = "active-expiry-index")
+    @DynamoDbSecondarySortKey(indexNames = {"status-expires-index", "active-expiry-index"})
     public long getExpiresAt() {
         return expiresAt;
     }
@@ -172,6 +176,30 @@ public class Claim {
 
     public void setActiveExpiryPk(String activeExpiryPk) {
         this.activeExpiryPk = activeExpiryPk;
+    }
+
+    public Boolean getPartialNotifySent() {
+        return partialNotifySent;
+    }
+
+    public void setPartialNotifySent(Boolean partialNotifySent) {
+        this.partialNotifySent = partialNotifySent;
+    }
+
+    public Long getDeliveredAtEpoch() {
+        return deliveredAtEpoch;
+    }
+
+    public void setDeliveredAtEpoch(Long deliveredAtEpoch) {
+        this.deliveredAtEpoch = deliveredAtEpoch;
+    }
+
+    public Boolean getShelterRequestReconciled() {
+        return shelterRequestReconciled;
+    }
+
+    public void setShelterRequestReconciled(Boolean shelterRequestReconciled) {
+        this.shelterRequestReconciled = shelterRequestReconciled;
     }
 
     @DynamoDbSecondarySortKey(indexNames = "volunteerId-index")

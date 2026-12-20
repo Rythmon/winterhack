@@ -21,16 +21,24 @@ public record DonationRequest(
         @Size(max = 100, message = "requestId must be 100 characters or fewer")
         String requestId,
         Double latitude,
-        Double longitude
+        Double longitude,
+        Boolean autoCaptureHolds
 ) {
         public DonationRequest(ItemType itemType, Integer qty, String note) {
-                this(itemType, qty, note, null, null, null);
+                this(itemType, qty, note, null, null, null, Boolean.FALSE);
         }
 
         public DonationRequest(ItemType itemType, Integer qty, String note, String requestId) {
-                this(itemType, qty, note, requestId, null, null);
+                this(itemType, qty, note, requestId, null, null, Boolean.FALSE);
         }
 
+        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId, Double latitude, Double longitude) {
+                this(itemType, qty, note, requestId, latitude, longitude, Boolean.FALSE);
+        }
+
+        public boolean shouldAutoCaptureHolds() {
+                return Boolean.TRUE.equals(autoCaptureHolds);
+        }
 
         public String normalizedRequestId() {
                 return (requestId == null || requestId.isBlank()) ? null : requestId.trim();

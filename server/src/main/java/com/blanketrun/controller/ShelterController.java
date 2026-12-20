@@ -5,7 +5,9 @@ import com.blanketrun.dto.ShelterResponse;
 import com.blanketrun.dto.UpdateShelterRequest;
 import com.blanketrun.exception.ForbiddenException;
 import com.blanketrun.security.CurrentActor;
+import com.blanketrun.service.ClusterService;
 import com.blanketrun.service.ShelterService;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -14,6 +16,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/shelters")
@@ -21,9 +24,11 @@ import java.util.List;
 public class ShelterController {
 
     private final ShelterService shelterService;
+    private final ClusterService clusterService;
 
-    public ShelterController(ShelterService shelterService) {
+    public ShelterController(ShelterService shelterService, ClusterService clusterService) {
         this.shelterService = shelterService;
+        this.clusterService = clusterService;
     }
 
     @PreAuthorize("hasAnyRole('DONOR', 'VOLUNTEER', 'SHELTER', 'INVENTORY_MANAGER')")
@@ -53,6 +58,15 @@ public class ShelterController {
             Authentication authentication) {
         enforceShelterOwnership(shelterId, authentication);
         return shelterService.upsertRequest(shelterId, request);
+    }
+
+    @PreAuthorize("hasRole('INVENTORY_MANAGER')")
+    @Operation(summary = "Assign a shelter to a spatial cluster and refresh RouteCache via cluster_assigner_lambda")
+    @PostMapping("/{shelterId}/assign-cluster")
+    public JsonNode assignCluster(
+            @PathVariable String shelterId,
+            @RequestBody(required = false) Map<String, Object> options) {
+        return clusterService.assignShelterCluster(shelterId, options);
     }
 
     private boolean isIsolatedShelter(Authentication auth) {

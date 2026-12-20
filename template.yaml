@@ -1,13 +1,87 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Blanket Run Backend & Lambda Architecture (Java 21 API, Java 17 Stream Processor, ARM64 Python Lambdas)
+Description: Blanket Run Backend - Spring Boot 3 (Java 21 + SnapStart + Cognito JWT) + Java Stream Processors + ARM64 Python Lambdas
+
+Parameters:
+  CognitoUserPoolId:
+    Type: String
+    Default: ap-southeast-2_mE0t7kv1Y
+    Description: Amazon Cognito User Pool ID for JWT authentication and RBAC.
+  CognitoClientId:
+    Type: String
+    Default: 1v5fcj2r8t1k053ivf8504mtae
+    Description: Amazon Cognito App Client ID validated on access tokens.
+  ClaimsTableStreamArn:
+    Type: String
+    Default: ""
+    Description: Optional DynamoDB Stream ARN for BlanketRun_Claims (enables expiry reconciliation trigger).
+  SheltersTableStreamArn:
+    Type: String
+    Default: ""
+    Description: Optional DynamoDB Stream ARN for BlanketRun_Shelters (enables automatic clustering trigger).
+  ShelterRequestsTableStreamArn:
+    Type: String
+    Default: ""
+    Description: Optional DynamoDB Stream ARN for BlanketRun_ShelterRequests (enables mid-route reroute processor).
+  AlertSnsTopicArn:
+    Type: String
+    Default: ""
+    Description: Optional SNS topic ARN for pre-expiry alerts emitted by backorder_sweeper_lambda.
+  GraphHopperBaseUrl:
+    Type: String
+    Default: ""
+    Description: Optional GraphHopper base URL for offline RouteCache refreshes in cluster_assigner_lambda.
+  GraphHopperApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional GraphHopper API key.
+
+Conditions:
+  HasClaimsStream: !Not [!Equals [!Ref ClaimsTableStreamArn, ""]]
+  HasSheltersStream: !Not [!Equals [!Ref SheltersTableStreamArn, ""]]
+  HasShelterRequestsStream: !Not [!Equals [!Ref ShelterRequestsTableStreamArn, ""]]
+  HasAlertSnsTopic: !Not [!Equals [!Ref AlertSnsTopicArn, ""]]
 
 Globals:
   Function:
     Timeout: 25
-    MemorySize: 1024
 
 Resources:
+  BlanketRunRouteCacheTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: BlanketRun_RouteCache
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: cpId
+          AttributeType: S
+        - AttributeName: clusterId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: cpId
+          KeyType: HASH
+        - AttributeName: clusterId
+          KeyType: RANGE
+
+  ClusterAssignerDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: blanket-run-cluster-assigner-dlq
+      MessageRetentionPeriod: 1209600
+
+  ClaimsExpiryDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: blanket-run-claims-expiry-dlq
+      MessageRetentionPeriod: 1209600
+
+  ShelterRequestStreamDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: blanket-run-shelter-request-stream-dlq
+      MessageRetentionPeriod: 1209600
+
   BlanketRunHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -28,16 +102,313 @@ Resources:
           - DELETE
           - OPTIONS
 
-  BlanketRunStreamDLQ:
-    Type: AWS::SQS::Queue
+  OptimizerFunction:
+    Type: AWS::Serverless::Function
     Properties:
-      QueueName: BlanketRun-StreamDLQ
-      MessageRetentionPeriod: 1209600
+      FunctionName: blanket-run-optimizer
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 20
+      CodeUri: python-lambdas/
+      Handler: lambdas.optimizer_lambda.handler.lambda_handler
+      Environment:
+        Variables:
+          COLLECTION_POINTS_TABLE: BlanketRun_CollectionPoints
+          STOCK_TABLE: BlanketRun_Stock
+          SHELTERS_TABLE: BlanketRun_Shelters
+          SHELTER_REQUESTS_TABLE: BlanketRun_ShelterRequests
+          ROUTE_CACHE_TABLE: !Ref BlanketRunRouteCacheTable
+          SMALL_RATE_PER_KM: "15"
+          BIG_RATE_PER_KM: "25"
+          ROAD_TORTUOSITY_FACTOR: "1.15"
+      Policies:
+        - Statement:
+            - Sid: ReadOnlyBlanketRunTables
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:BatchGetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_CollectionPoints"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Stock"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Shelters"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_ShelterRequests"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_ShelterRequests/index/status-index"
+                - !GetAtt BlanketRunRouteCacheTable.Arn
+
+  ClusterAssignerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: blanket-run-cluster-assigner
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 25
+      CodeUri: python-lambdas/
+      Handler: lambdas.cluster_assigner_lambda.handler.lambda_handler
+      Environment:
+        Variables:
+          COLLECTION_POINTS_TABLE: BlanketRun_CollectionPoints
+          STOCK_TABLE: BlanketRun_Stock
+          SHELTERS_TABLE: BlanketRun_Shelters
+          ROUTE_CACHE_TABLE: !Ref BlanketRunRouteCacheTable
+          CLUSTER_RADIUS_KM: "5.0"
+          MAX_SHELTERS_PER_CLUSTER: "8"
+          GRAPHHOPPER_BASE_URL: !Ref GraphHopperBaseUrl
+          GRAPHHOPPER_API_KEY: !Ref GraphHopperApiKey
+          GRAPHHOPPER_PROFILE: car
+      Policies:
+        - Statement:
+            - Sid: ReadAndAssignClusterMetadataOnSheltersOnly
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+              Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Shelters"
+            - Sid: ReadCollectionPointsAndStockForRouteCache
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_CollectionPoints"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Stock"
+            - Sid: RefreshGraphHopperRouteCache
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:BatchWriteItem
+              Resource: !GetAtt BlanketRunRouteCacheTable.Arn
+            - Sid: ClusterAssignerDlqSend
+              Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt ClusterAssignerDLQ.Arn
+            - !If
+              - HasSheltersStream
+              - Sid: OptionalSheltersStreamTrigger
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !Ref SheltersTableStreamArn
+              - !Ref AWS::NoValue
+
+  ClusterAssignerStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Condition: HasSheltersStream
+    Properties:
+      EventSourceArn: !Ref SheltersTableStreamArn
+      FunctionName: !Ref ClusterAssignerFunction
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumRetryAttempts: 3
+      BisectBatchOnFunctionError: true
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt ClusterAssignerDLQ.Arn
+      Enabled: true
+
+  BackorderSweeperFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: blanket-run-backorder-sweeper
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      MemorySize: 256
+      Timeout: 30
+      CodeUri: python-lambdas/
+      Handler: lambdas.backorder_sweeper_lambda.handler.lambda_handler
+      Environment:
+        Variables:
+          CLAIMS_TABLE: BlanketRun_Claims
+          STOCK_TABLE: BlanketRun_Stock
+          STOCK_LEDGER_TABLE: BlanketRun_StockLedger
+          HOLD_TTL_SECONDS: "86400"
+          PRE_EXPIRY_ALERT_WINDOW_SEC: "7200"
+          ALERT_SNS_TOPIC_ARN: !Ref AlertSnsTopicArn
+      Events:
+        SweepSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Input: '{"action":"SWEEP_AND_ALERT","dryRun":false}'
+      Policies:
+        - Statement:
+            - Sid: QueryActiveExpiryIndex
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims/index/active-expiry-index"
+            - Sid: UpdateClaimsAndStockForExpiryRelease
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Stock"
+            - Sid: AppendStockLedgerAudit
+              Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_StockLedger"
+            - !If
+              - HasAlertSnsTopic
+              - Sid: PreExpirySnsAlerts
+                Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref AlertSnsTopicArn
+              - !Ref AWS::NoValue
+
+  ClaimsExpiryStreamFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: blanket-run-claims-expiry-reconciler
+      Runtime: java21
+      Architectures:
+        - x86_64
+      MemorySize: 512
+      Timeout: 20
+      CodeUri: server/
+      Handler: com.blanketrun.stream.ClaimsExpiryStreamHandler::handleRequest
+      AutoPublishAlias: live
+      SnapStart:
+        ApplyOn: PublishedVersions
+      Environment:
+        Variables:
+          CLAIMS_TABLE: BlanketRun_Claims
+          SHELTER_REQUESTS_TABLE: BlanketRun_ShelterRequests
+      Policies:
+        - Statement:
+            - Sid: ReconcileExpiredClaims
+              Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_ShelterRequests"
+            - Sid: ClaimsExpiryDlqSend
+              Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt ClaimsExpiryDLQ.Arn
+            - !If
+              - HasClaimsStream
+              - Sid: ReadClaimsStream
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !Ref ClaimsTableStreamArn
+              - !Ref AWS::NoValue
+
+  ClaimsExpiryStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Condition: HasClaimsStream
+    Properties:
+      EventSourceArn: !Ref ClaimsTableStreamArn
+      FunctionName: !Ref ClaimsExpiryStreamFunction
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumRetryAttempts: 3
+      BisectBatchOnFunctionError: true
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt ClaimsExpiryDLQ.Arn
+      Enabled: true
+
+  ShelterRequestStreamProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: blanket-run-shelter-request-stream-processor
+      Runtime: java17
+      Architectures:
+        - x86_64
+      MemorySize: 512
+      Timeout: 30
+      CodeUri: AWS-Service/
+      Handler: com.blanketrun.lambda.ShelterRequestStreamLambdaHandler
+      Environment:
+        Variables:
+          SHELTER_REQUESTS_TABLE: BlanketRun_ShelterRequests
+          CLAIMS_TABLE: BlanketRun_Claims
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: BlanketRun_ShelterRequests
+        - Statement:
+            - Sid: UpdateAffectedClaimsForMidRouteChanges
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims"
+                - !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims/index/shelter-item-index"
+            - Sid: ShelterRequestStreamDlqSend
+              Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt ShelterRequestStreamDLQ.Arn
+            - !If
+              - HasShelterRequestsStream
+              - Sid: ReadShelterRequestsStream
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !Ref ShelterRequestsTableStreamArn
+              - !Ref AWS::NoValue
+
+  ShelterRequestStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Condition: HasShelterRequestsStream
+    Properties:
+      EventSourceArn: !Ref ShelterRequestsTableStreamArn
+      FunctionName: !Ref ShelterRequestStreamProcessorFunction
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumRetryAttempts: 3
+      BisectBatchOnFunctionError: true
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt ShelterRequestStreamDLQ.Arn
+      Enabled: true
 
   BlanketRunApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: BlanketRun-ApiFunction
+      FunctionName: blanket-run-api
+      Runtime: java21
+      Architectures:
+        - x86_64
+      MemorySize: 1024
       CodeUri: server/
       Runtime: java21
       Architectures:
@@ -48,8 +419,17 @@ Resources:
         ApplyOn: PublishedVersions
       Environment:
         Variables:
-          COGNITO_USER_POOL_ID: ap-southeast-2_mE0t7kv1Y
-          COGNITO_CLIENT_ID: 1v5fcj2r8t1k053ivf8504mtae
+          BLANKETRUN_SECURITY_ENABLED: "true"
+          COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
+          COGNITO_CLIENT_ID: !Ref CognitoClientId
+          BLANKETRUN_LAMBDAS_MODE: aws
+          BLANKETRUN_CLAIMS_SWEEPER_DEPLOYED: "true"
+          BLANKETRUN_POLICY_ENFORCE_CAPS: "true"
+          OPTIMIZER_FUNCTION_NAME: !Ref OptimizerFunction
+          CLUSTER_ASSIGNER_FUNCTION_NAME: !Ref ClusterAssignerFunction
+          SWEEPER_FUNCTION_NAME: !Ref BackorderSweeperFunction
+          DYNAMODB_TABLE_ROUTE_CACHE: !Ref BlanketRunRouteCacheTable
+          AWS_DYNAMODB_ENDPOINT: ""
       Policies:
         - DynamoDBCrudPolicy:
             TableName: BlanketRun_CollectionPoints
@@ -73,6 +453,17 @@ Resources:
             TableName: BlanketRun_CommunityRequests
         - DynamoDBCrudPolicy:
             TableName: BlanketRun_CommunityRuns
+        - DynamoDBReadPolicy:
+            TableName: !Ref BlanketRunRouteCacheTable
+        - Statement:
+            - Sid: InvokePythonLambdas
+              Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource:
+                - !GetAtt OptimizerFunction.Arn
+                - !GetAtt ClusterAssignerFunction.Arn
+                - !GetAtt BackorderSweeperFunction.Arn
       Events:
         ProxyApi:
           Type: HttpApi
@@ -259,3 +650,21 @@ Outputs:
   SwaggerUiUrl:
     Description: Live Swagger UI
     Value: !Sub "https://${BlanketRunHttpApi}.execute-api.${AWS::Region}.amazonaws.com/swagger-ui/index.html"
+  OptimizerFunctionName:
+    Value: !Ref OptimizerFunction
+  ClusterAssignerFunctionName:
+    Value: !Ref ClusterAssignerFunction
+  BackorderSweeperFunctionName:
+    Value: !Ref BackorderSweeperFunction
+  ClaimsExpiryStreamFunctionName:
+    Value: !Ref ClaimsExpiryStreamFunction
+  ShelterRequestStreamProcessorFunctionName:
+    Value: !Ref ShelterRequestStreamProcessorFunction
+  RouteCacheTableName:
+    Value: !Ref BlanketRunRouteCacheTable
+  ClusterAssignerDLQUrl:
+    Value: !Ref ClusterAssignerDLQ
+  ClaimsExpiryDLQUrl:
+    Value: !Ref ClaimsExpiryDLQ
+  ShelterRequestStreamDLQUrl:
+    Value: !Ref ShelterRequestStreamDLQ
