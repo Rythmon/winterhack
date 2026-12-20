@@ -10,9 +10,15 @@ const ROLE_INFO = [
 ];
 
 const LOCAL_ACCOUNTS = [
-  { label: 'Donor', email: 'donor@local' },
-  { label: 'Volunteer', email: 'volunteer@local' },
-  { label: 'Manager', email: 'manager@local' },
+  { label: 'Donor', email: 'donor@local', password: 'test' },
+  { label: 'Volunteer', email: 'volunteer@local', password: 'test' },
+  { label: 'Inventory manager', email: 'manager@local', password: 'test' },
+];
+
+const TEST_ACCOUNTS = [
+  { label: 'Donor', email: 'donor@test.com', password: 'Test@1234' },
+  { label: 'Volunteer', email: 'volunteer@test.com', password: 'Test@1234' },
+  { label: 'Inventory manager', email: 'manager@test.com', password: 'Test@1234' },
 ];
 
 /**
@@ -27,6 +33,7 @@ export default function LandingPage({ onLogin }) {
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const ready = form.email.trim() && form.password;
+  const quickAccounts = localTestEnabled ? LOCAL_ACCOUNTS : TEST_ACCOUNTS;
 
   async function submit(e) {
     e.preventDefault();
@@ -65,15 +72,15 @@ export default function LandingPage({ onLogin }) {
           <h2 className="lp-panel-title">Sign in</h2>
           <form onSubmit={submit} className="form" noValidate>
             {error && <Banner kind="err" onClose={() => setError('')}>{error}</Banner>}
-            {localTestEnabled && <div className="field">
-              <span className="label">Local test account</span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {LOCAL_ACCOUNTS.map((account) => <button key={account.email} type="button" className="btn btn--sm"
-                  disabled={busy} onClick={() => { setForm({ email: account.email, password: 'test' }); setError(''); }}>
+            <div className="field">
+              <span className="label">Quick test autofill</span>
+              <div className="lp-demo">
+                {quickAccounts.map((account) => <button key={account.email} type="button" className="btn btn--sm lp-demo-btn"
+                  disabled={busy} onClick={() => { setForm({ email: account.email, password: account.password }); setError(''); }}>
                   Fill {account.label}
                 </button>)}
               </div>
-            </div>}
+            </div>
             <div className="field">
               <label className="label" htmlFor="lp-email">Email or username</label>
               <input id="lp-email" className="input" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
