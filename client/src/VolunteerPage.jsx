@@ -121,6 +121,7 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
   const [notice, setNotice] = useState(null);
   const [contributionAmounts, setContributionAmounts] = useState({});
   const [takenRuns, setTakenRuns] = useState([]);
+  const [completedRuns, setCompletedRuns] = useState(null);
   const [contributionTotals, setContributionTotals] = useState({});
   const [contributing, setContributing] = useState(null);
   const [hubs, setHubs] = useState([]);
@@ -158,6 +159,15 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
   }, []);
 
   useEffect(() => {
+    if (contributeOnly) return undefined;
+    let live = true;
+    api.getCompletedRuns()
+      .then((runs) => { if (live) setCompletedRuns(runs); })
+      .catch((error) => { if (live) setNotice({ kind: 'err', text: error?.message || 'Could not load completed runs.' }); });
+    return () => { live = false; };
+  }, [contributeOnly]);
+
+  useEffect(() => {
     let live = true;
     api.getCollectionPoints()
       .then((points) => live && setHubs(points))
@@ -181,6 +191,12 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
   }, [matches, hubs]);
 
   const selected = ranked.find((m) => matchKey(m) === selectedKey) ?? null;
+  const nearbyCompleted = (completedRuns ?? [])
+    .filter((run) => {
+      const pickupKm = kmFrom(geo.coords, run.collectionPoint);
+      return pickupKm == null || pickupKm <= radius;
+    })
+    .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
 
   async function request(m) {
     const key = matchKey(m);
@@ -384,6 +400,18 @@ export default function VolunteerPage({ contributeOnly = false, currentUserId = 
 
         <RouteMap matches={ranked} selected={selected} origin={geo.coords} hubs={hubs} />
       </div>
+      <section className="panel" style={{ marginTop: 20 }} aria-label="Completed nearby runs">
+        <div className="panel-head"><div><h2 className="panel-title">Completed nearby runs</h2><div className="row-sub">Verified deliveries within the selected search radius.</div></div><span className="panel-meta num">{completedRuns ? fmt(nearbyCompleted.length) : '–'}</span></div>
+        {!completedRuns ? <SkeletonRows count={2} /> : nearbyCompleted.length === 0 ? (
+          <Empty title="No completed runs nearby">Completed deliveries will appear here after manager verification.</Empty>
+        ) : <ul className="rows rows--stack">{nearbyCompleted.map((run) => <li key={run.id} className="row row--wrap">
+          <div className="row-main">
+            <div className="row-title">{fmt(run.quantity)} × {itemLabel(run.itemType)}</div>
+            <RouteStops from={run.collectionPoint} to={run.shelter} />
+          </div>
+          <span className="tag">Completed</span>
+        </li>)}</ul>}
+      </section>
       </>}
     </>
   );
