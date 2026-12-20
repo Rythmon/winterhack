@@ -7,10 +7,10 @@ EXPECTED_ACCOUNT="${AWS_ACCOUNT_ID:-902785551026}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_ROOT="${ROOT_DIR}/.aws-sam/build-python"
 
-OPT_FN_NAME="blanket-run-optimizer"
-CLS_FN_NAME="blanket-run-cluster-assigner"
-SWP_FN_NAME="blanket-run-backorder-sweeper"
-CLS_DLQ_NAME="blanket-run-cluster-assigner-dlq"
+OPT_FN_NAME="BlanketRun-OptimizerLambda"
+CLS_FN_NAME="BlanketRun-ClusterAssignerLambda"
+SWP_FN_NAME="BlanketRun-BackorderSweeperLambda"
+CLS_DLQ_NAME="BlanketRun-ClusterAssignerDLQ"
 
 ACTUAL_ACCOUNT=$(aws sts get-caller-identity --profile "$PROFILE" --region "$REGION" --query Account --output text)
 if [[ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]]; then

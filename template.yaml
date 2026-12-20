@@ -105,7 +105,7 @@ Resources:
   OptimizerFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: blanket-run-optimizer
+      FunctionName: BlanketRun-OptimizerLambda
       Runtime: python3.12
       Architectures:
         - arm64
@@ -143,7 +143,7 @@ Resources:
   ClusterAssignerFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: blanket-run-cluster-assigner
+      FunctionName: BlanketRun-ClusterAssignerLambda
       Runtime: python3.12
       Architectures:
         - arm64
@@ -226,7 +226,7 @@ Resources:
   BackorderSweeperFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: blanket-run-backorder-sweeper
+      FunctionName: BlanketRun-BackorderSweeperLambda
       Runtime: python3.12
       Architectures:
         - arm64
@@ -281,7 +281,7 @@ Resources:
   ClaimsExpiryStreamFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: blanket-run-claims-expiry-reconciler
+      FunctionName: BlanketRun-ClaimsExpiryReconciler
       Runtime: java21
       Architectures:
         - x86_64
@@ -342,7 +342,7 @@ Resources:
   ShelterRequestStreamProcessorFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: blanket-run-shelter-request-stream-processor
+      FunctionName: BlanketRun-ShelterRequestStreamProcessor
       Runtime: java17
       Architectures:
         - x86_64
@@ -404,7 +404,7 @@ Resources:
   BlanketRunApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: blanket-run-api
+      FunctionName: BlanketRun-ApiFunction
       Runtime: java21
       Architectures:
         - x86_64

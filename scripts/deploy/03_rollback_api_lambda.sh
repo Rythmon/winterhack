@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROFILE="${AWS_PROFILE:-anujparihar}"
 REGION="ap-southeast-2"
-FUNCTION_NAME="blanket-run-api"
+FUNCTION_NAME="BlanketRun-ApiFunction"
 BACKUP_ZIP="${1:-}"
 
 if [[ -z "$BACKUP_ZIP" || ! -f "$BACKUP_ZIP" ]]; then
