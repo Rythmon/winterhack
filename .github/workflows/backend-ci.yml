@@ -1,0 +1,84 @@
+name: Backend CI
+
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'AWS-Service/**'
+      - 'python-lambdas/**'
+      - 'template.yaml'
+      - '.github/workflows/backend-*.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'AWS-Service/**'
+      - 'python-lambdas/**'
+      - 'template.yaml'
+      - '.github/workflows/backend-*.yml'
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-sam:
+    name: Validate SAM Template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Validate and lint template.yaml
+        run: sam validate --region ap-southeast-2 --lint --template-file template.yaml
+
+  test-python-lambdas:
+    name: Test Python Lambdas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run unit tests
+        working-directory: python-lambdas
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  test-server:
+    name: Test Main API (Java 21)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run unit tests
+        run: mvn -B -f server/pom.xml test -Dtest='!*IntegrationTest,!OpenApiExportTest'
+
+  test-stream-processor:
+    name: Test Stream Processor (Java 17)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Run unit tests
+        run: ./AWS-Service/mvnw -B -f AWS-Service/pom.xml test -DexcludedGroups=aws-integration

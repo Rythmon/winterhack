@@ -43,6 +43,9 @@ public class StockService {
     private final ShelterRequestRepository shelterRequestRepository;
     private final UrgencyPolicyEngine urgencyPolicyEngine;
 
+    @Autowired(required = false)
+    private VolunteerDonationRequestService donationRequestService;
+
     public StockService(
             CollectionPointRepository collectionPointRepository,
             StockRepository stockRepository,
