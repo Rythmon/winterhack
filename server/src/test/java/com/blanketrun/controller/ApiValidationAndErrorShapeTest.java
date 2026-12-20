@@ -1,5 +1,6 @@
 package com.blanketrun.controller;
 
+import com.blanketrun.dto.DonationResponse;
 import com.blanketrun.exception.ConflictException;
 import com.blanketrun.exception.GlobalExceptionHandler;
 import com.blanketrun.exception.NotFoundException;
@@ -8,6 +9,7 @@ import com.blanketrun.service.ClusterService;
 import com.blanketrun.service.CollectionPointService;
 import com.blanketrun.service.ShelterService;
 import com.blanketrun.service.StockService;
+import com.blanketrun.service.WorkflowService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -46,6 +48,9 @@ class ApiValidationAndErrorShapeTest {
 
     @MockitoBean
     private StockService stockService;
+
+    @MockitoBean
+    private WorkflowService workflowService;
 
     @MockitoBean
     private ShelterService shelterService;
@@ -141,8 +146,11 @@ class ApiValidationAndErrorShapeTest {
 
     @Test
     void postDonation_newDonation_returns201AndNormalizesIdempotencyKey() throws Exception {
+        DonationResponse resp = new DonationResponse(
+                "don-1", "cp-1", "BLANKET", 5, "SUBMITTED", "coord-1",
+                null, null, null, "2026-12-20T00:00:00Z", null, null, null, null, false, null, null);
         when(stockService.addDonation(eq("cp-1"), any(), eq("coord-1"), eq(VALID_IDEMPOTENCY_KEY)))
-                .thenReturn(new StockService.DonationResult(null, false));
+                .thenReturn(new StockService.DonationResult(resp, false));
 
         mockMvc.perform(post("/collection-points/cp-1/donations")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -156,8 +164,11 @@ class ApiValidationAndErrorShapeTest {
 
     @Test
     void postDonation_replayedDonation_returns200() throws Exception {
+        DonationResponse resp = new DonationResponse(
+                "don-1", "cp-1", "BLANKET", 5, "SUBMITTED", "coord-1",
+                null, null, null, "2026-12-20T00:00:00Z", null, null, null, null, false, null, null);
         when(stockService.addDonation(eq("cp-1"), any(), eq("coord-1"), eq(VALID_IDEMPOTENCY_KEY)))
-                .thenReturn(new StockService.DonationResult(null, true));
+                .thenReturn(new StockService.DonationResult(resp, true));
 
         mockMvc.perform(post("/collection-points/cp-1/donations")
                         .contentType(MediaType.APPLICATION_JSON)

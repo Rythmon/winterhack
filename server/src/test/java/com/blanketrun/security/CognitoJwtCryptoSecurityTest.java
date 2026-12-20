@@ -72,6 +72,15 @@ class CognitoJwtCryptoSecurityTest {
     @MockBean
     private VolunteerDonationRequestService volunteerDonationRequestService;
 
+    @MockBean
+    private ClusterService clusterService;
+
+    @MockBean
+    private WorkflowService workflowService;
+
+    @MockBean
+    private WorkflowExtrasService workflowExtrasService;
+
     @BeforeAll
     static void startMockJwksServer() throws Exception {
         signingKey = new RSAKeyGenerator(2048).keyID("cognito-test-key-1").generate();

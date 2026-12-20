@@ -23,23 +23,25 @@ public record DonationRequest(
         Double latitude,
         Double longitude,
         @Size(max = 150, message = "shortageId must be 150 characters or fewer")
-        String shortageId
+        String shortageId,
+        Boolean autoCaptureHolds
 ) {
         public DonationRequest(ItemType itemType, Integer qty, String note) {
-                this(itemType, qty, note, null, null, null, null);
+                this(itemType, qty, note, null, null, null, null, Boolean.FALSE);
         }
 
         public DonationRequest(ItemType itemType, Integer qty, String note, String requestId) {
-                this(itemType, qty, note, requestId, null, null, null);
+                this(itemType, qty, note, requestId, null, null, null, Boolean.FALSE);
         }
 
         public DonationRequest(ItemType itemType, Integer qty, String note, String requestId,
                                Double latitude, Double longitude) {
-                this(itemType, qty, note, requestId, latitude, longitude, null);
+                this(itemType, qty, note, requestId, latitude, longitude, null, Boolean.FALSE);
         }
 
-        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId, Double latitude, Double longitude) {
-                this(itemType, qty, note, requestId, latitude, longitude, Boolean.FALSE);
+        public DonationRequest(ItemType itemType, Integer qty, String note, String requestId,
+                               Double latitude, Double longitude, String shortageId) {
+                this(itemType, qty, note, requestId, latitude, longitude, shortageId, Boolean.FALSE);
         }
 
         public boolean shouldAutoCaptureHolds() {
