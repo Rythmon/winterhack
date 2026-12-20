@@ -84,17 +84,44 @@ jobs:
 
       - name: Back up and update Python Lambdas
         run: |
+          set -euo pipefail
+          wait_for_lambda_idle() {
+            local fn="$1"
+            for attempt in $(seq 1 24); do
+              local state
+              state=$(aws lambda get-function-configuration --function-name "$fn" --query 'LastUpdateStatus' --output text 2>/dev/null || true)
+              if [ "$state" != "InProgress" ]; then return 0; fi
+              echo "$fn is still updating (attempt $attempt/24); waiting 5s"
+              sleep 5
+            done
+            echo "Timed out waiting for $fn to become idle" >&2
+            return 1
+          }
+          update_lambda_code() {
+            local fn="$1" zip="$2"
+            for attempt in $(seq 1 6); do
+              wait_for_lambda_idle "$fn"
+              if aws lambda update-function-code \
+                --function-name "$fn" \
+                --zip-file "fileb://$zip" \
+                --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text; then
+                aws lambda wait function-updated --function-name "$fn"
+                return 0
+              fi
+              echo "Update conflict for $fn (attempt $attempt/6); retrying in 10s" >&2
+              sleep 10
+            done
+            echo "Could not update $fn after retries" >&2
+            return 1
+          }
           for fn in "$OPTIMIZER_FUNCTION" "$CLUSTER_ASSIGNER_FUNCTION" "$SWEEPER_FUNCTION"; do
             echo "=== Deploying $fn ==="
+            wait_for_lambda_idle "$fn"
             aws lambda publish-version \
               --function-name "$fn" \
               --description "Pre-deploy backup (${GITHUB_SHA::7})" \
               --query '{Fn:FunctionName,BackupVersion:Version}' --output text
-            aws lambda update-function-code \
-              --function-name "$fn" \
-              --zip-file fileb://dist/python-lambdas.zip \
-              --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text
-            aws lambda wait function-updated --function-name "$fn"
+            update_lambda_code "$fn" "dist/python-lambdas.zip"
           done
 
   deploy-server:
@@ -134,17 +161,44 @@ jobs:
 
       - name: Back up and update BlanketRun-ApiFunction & BlanketRun-ClaimsExpiryReconciler
         run: |
+          set -euo pipefail
+          wait_for_lambda_idle() {
+            local fn="$1"
+            for attempt in $(seq 1 24); do
+              local state
+              state=$(aws lambda get-function-configuration --function-name "$fn" --query 'LastUpdateStatus' --output text 2>/dev/null || true)
+              if [ "$state" != "InProgress" ]; then return 0; fi
+              echo "$fn is still updating (attempt $attempt/24); waiting 5s"
+              sleep 5
+            done
+            echo "Timed out waiting for $fn to become idle" >&2
+            return 1
+          }
+          update_lambda_code() {
+            local fn="$1" zip="$2"
+            for attempt in $(seq 1 6); do
+              wait_for_lambda_idle "$fn"
+              if aws lambda update-function-code \
+                --function-name "$fn" \
+                --zip-file "fileb://$zip" \
+                --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text; then
+                aws lambda wait function-updated --function-name "$fn"
+                return 0
+              fi
+              echo "Update conflict for $fn (attempt $attempt/6); retrying in 10s" >&2
+              sleep 10
+            done
+            echo "Could not update $fn after retries" >&2
+            return 1
+          }
           for fn in "$API_FUNCTION" "$CLAIMS_RECONCILER_FUNCTION"; do
             echo "=== Deploying $fn ==="
+            wait_for_lambda_idle "$fn"
             aws lambda publish-version \
               --function-name "$fn" \
               --description "Pre-deploy backup (${GITHUB_SHA::7})" \
               --query '{Fn:FunctionName,BackupVersion:Version}' --output text
-            aws lambda update-function-code \
-              --function-name "$fn" \
-              --zip-file fileb://dist/BlanketRun-ApiFunction.zip \
-              --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text
-            aws lambda wait function-updated --function-name "$fn"
+            update_lambda_code "$fn" "dist/BlanketRun-ApiFunction.zip"
           done
 
       - name: Smoke test live /health endpoint
@@ -192,12 +246,27 @@ jobs:
 
       - name: Back up and update BlanketRun-ShelterRequestStreamProcessor
         run: |
+          set -euo pipefail
+          fn="$SHELTER_STREAM_FUNCTION"
+          for attempt in $(seq 1 24); do
+            state=$(aws lambda get-function-configuration --function-name "$fn" --query 'LastUpdateStatus' --output text 2>/dev/null || true)
+            [ "$state" != "InProgress" ] && break
+            echo "$fn is still updating (attempt $attempt/24); waiting 5s"
+            sleep 5
+          done
           aws lambda publish-version \
-            --function-name "$SHELTER_STREAM_FUNCTION" \
+            --function-name "$fn" \
             --description "Pre-deploy backup (${GITHUB_SHA::7})" \
             --query '{Fn:FunctionName,BackupVersion:Version}' --output text
-          aws lambda update-function-code \
-            --function-name "$SHELTER_STREAM_FUNCTION" \
-            --zip-file fileb://dist/BlanketRun-ShelterRequestStreamProcessor.zip \
-            --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text
-          aws lambda wait function-updated --function-name "$SHELTER_STREAM_FUNCTION"
+          for attempt in $(seq 1 6); do
+            if aws lambda update-function-code \
+              --function-name "$fn" \
+              --zip-file fileb://dist/BlanketRun-ShelterRequestStreamProcessor.zip \
+              --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text; then
+              aws lambda wait function-updated --function-name "$fn"
+              break
+            fi
+            [ "$attempt" -eq 6 ] && exit 1
+            echo "Update conflict for $fn (attempt $attempt/6); retrying in 10s" >&2
+            sleep 10
+          done

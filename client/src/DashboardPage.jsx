@@ -4,6 +4,10 @@ import { api, canonicalFlowEnabled } from './api';
 import { Banner, Empty, Icon, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
 
 const settle = (p, fb) => p.then((v) => v).catch(() => fb);
+const stockBreakdown = (summary = {}) => Object.entries(summary)
+  .filter(([, quantity]) => Number(quantity) > 0)
+  .map(([type, quantity]) => `${itemLabel(type)}: ${fmt(quantity)}`)
+  .join(' · ');
 
 // Inventory manager overview.
 export default function DashboardPage() {
@@ -120,7 +124,7 @@ export default function DashboardPage() {
             <ul className="rows">
               {data.points.map((p) => (
                 <li key={p.id ?? p.name} className="row">
-                  <div className="row-main"><div className="row-title">{p.name}</div><div className="row-sub">{p.address}</div></div>
+                  <div className="row-main"><div className="row-title">{p.name}</div><div className="row-sub">{p.address}</div><div className="row-sub">{stockBreakdown(p.stockSummary) || 'No confirmed stock'}</div></div>
                   <div className="row-end"><span className="num strong">{fmt(p.totalStock)}</span><span className="row-unit">in stock</span></div>
                 </li>
               ))}

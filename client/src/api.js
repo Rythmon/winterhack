@@ -128,6 +128,12 @@ export const api = {
       ...mapDonation(donation, hubs), pickupStatus: pickupStates?.[donation.donationId] ?? 'OPEN',
     }));
   },
+  getReceivedDonations: async () => {
+    const [donations, hubs] = await Promise.all([
+      request('/donations?status=RECEIVED'), api.getCollectionPoints(),
+    ]);
+    return rows(donations).map((donation) => mapDonation(donation, hubs));
+  },
   confirmDonation: (id) => request(`/donations/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),
 
   getShortages: async () => rows(await request('/shortages?status=OPEN')),
@@ -177,7 +183,7 @@ export const api = {
     method: 'POST', headers: { 'Idempotency-Key': uuid() },
     body: JSON.stringify({ destinationName: title, address, itemType, requestedQty: Number(quantity), urgency, latitude, longitude }),
   }),
-  getDeliveryReports: async () => rows(await request('/delivery-reports?status=PENDING')),
+  getDeliveryReports: async (status = 'PENDING') => rows(await request(`/delivery-reports?status=${encodeURIComponent(status)}`)),
   decideDeliveryReport: (id, decision) => request(`/delivery-reports/${encodeURIComponent(id)}/decision`, {
     method: 'POST', body: JSON.stringify({ decision }),
   }),
