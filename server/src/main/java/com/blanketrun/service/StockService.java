@@ -42,6 +42,7 @@ public class StockService {
     private final ShelterRepository shelterRepository;
     private final ShelterRequestRepository shelterRequestRepository;
     private final UrgencyPolicyEngine urgencyPolicyEngine;
+    private final VolunteerDonationRequestService donationRequestService;
 
     public StockService(
             CollectionPointRepository collectionPointRepository,
@@ -51,6 +52,27 @@ public class StockService {
             ShelterRepository shelterRepository,
             ShelterRequestRepository shelterRequestRepository,
             UrgencyPolicyEngine urgencyPolicyEngine) {
+        this(
+                collectionPointRepository,
+                stockRepository,
+                donationRepository,
+                idempotencyRepository,
+                shelterRepository,
+                shelterRequestRepository,
+                urgencyPolicyEngine,
+                null);
+    }
+
+    @Autowired
+    public StockService(
+            CollectionPointRepository collectionPointRepository,
+            StockRepository stockRepository,
+            DonationRepository donationRepository,
+            IdempotencyRepository idempotencyRepository,
+            ShelterRepository shelterRepository,
+            ShelterRequestRepository shelterRequestRepository,
+            UrgencyPolicyEngine urgencyPolicyEngine,
+            VolunteerDonationRequestService donationRequestService) {
         this.collectionPointRepository = collectionPointRepository;
         this.stockRepository = stockRepository;
         this.donationRepository = donationRepository;
@@ -58,6 +80,7 @@ public class StockService {
         this.shelterRepository = shelterRepository;
         this.shelterRequestRepository = shelterRequestRepository;
         this.urgencyPolicyEngine = urgencyPolicyEngine;
+        this.donationRequestService = donationRequestService;
     }
 
     public List<StockItemResponse> getStockForCollectionPoint(String cpId) {
