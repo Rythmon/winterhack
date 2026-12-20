@@ -4,7 +4,7 @@ set -euo pipefail
 PROFILE="${AWS_PROFILE:-default}"
 REGION="${AWS_REGION:-ap-southeast-2}"
 EXPECTED_ACCOUNT="${AWS_ACCOUNT_ID:-902785551026}"
-FUNCTION_NAME="blanket-run-api"
+FUNCTION_NAME="BlanketRun-ApiFunction"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/.aws-sam/build/BlanketRunApiFunction"
 BACKUP_DIR="${ROOT_DIR}/.lambda-backups"
@@ -57,9 +57,9 @@ env['COGNITO_CLIENT_ID'] = '1v5fcj2r8t1k053ivf8504mtae'
 env['BLANKETRUN_LAMBDAS_MODE'] = 'aws'
 env['BLANKETRUN_CLAIMS_SWEEPER_DEPLOYED'] = 'true'
 env['BLANKETRUN_POLICY_ENFORCE_CAPS'] = 'true'
-env['OPTIMIZER_FUNCTION_NAME'] = 'blanket-run-optimizer'
-env['CLUSTER_ASSIGNER_FUNCTION_NAME'] = 'blanket-run-cluster-assigner'
-env['SWEEPER_FUNCTION_NAME'] = 'blanket-run-backorder-sweeper'
+env['OPTIMIZER_FUNCTION_NAME'] = 'BlanketRun-OptimizerLambda'
+env['CLUSTER_ASSIGNER_FUNCTION_NAME'] = 'BlanketRun-ClusterAssignerLambda'
+env['SWEEPER_FUNCTION_NAME'] = 'BlanketRun-BackorderSweeperLambda'
 print(json.dumps({'Variables': env}))
 ")
 
