@@ -13,7 +13,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
@@ -23,6 +27,7 @@ import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -47,6 +52,21 @@ class ClaimLifecycleIntegrationTest {
     @Autowired ShelterRequestRepository shelterRequestRepository;
     @Autowired DynamoDbClient dynamoDbClient;
     @Autowired TableNames tableNames;
+    @MockitoBean JwtDecoder jwtDecoder;
+
+    private static SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor jwtFor(String actorId, String role) {
+        return SecurityMockMvcRequestPostProcessors.jwt()
+                .jwt(Jwt.withTokenValue("test-jwt")
+                        .header("alg", "RS256")
+                        .subject(actorId)
+                        .issuedAt(Instant.now())
+                        .expiresAt(Instant.now().plusSeconds(300))
+                        .claim("token_use", "access")
+                        .claim("client_id", "1v5fcj2r8t1k053ivf8504mtae")
+                        .claim("cognito:groups", List.of(role))
+                        .build())
+                .authorities(() -> "ROLE_" + role);
+    }
 
     private void seedFixtures(String cpId, String shelterId) {
         dynamoDbClient.putItem(PutItemRequest.builder()
@@ -109,13 +129,13 @@ class ClaimLifecycleIntegrationTest {
         await().atMost(Duration.ofSeconds(5))
                 .pollInterval(Duration.ofMillis(200))
                 .untilAsserted(() ->
-                        mvc.perform(get("/claims/mine").header("X-Actor-Id", volunteer))
+                        mvc.perform(get("/claims/mine").with(jwtFor(volunteer, "VOLUNTEER")))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$[?(@.claimId == '" + claimId + "')]").exists())
                 );
 
         // Pickup
-        mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", volunteer))
+        mvc.perform(post("/claims/{id}/pickup", claimId).with(jwtFor(volunteer, "VOLUNTEER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(ClaimStatus.PICKED_UP.name()));
 
@@ -123,19 +143,19 @@ class ClaimLifecycleIntegrationTest {
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 0, 10, 0, 10, "OPEN");
 
         // Deliver -> flips ShelterRequest to FULFILLED
-        mvc.perform(post("/claims/{id}/deliver", claimId).header("X-Actor-Id", volunteer))
+        mvc.perform(post("/claims/{id}/deliver", claimId).with(jwtFor(volunteer, "VOLUNTEER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(ClaimStatus.DELIVERED.name()));
 
         assertStockInvariants(cpId, ITEM_TYPE, 0, 0, 10, 10);
         assertNeedInvariants(shelterId, ITEM_TYPE, 10, 10, 0, 0, 0, "FULFILLED");
 
-        mvc.perform(get("/claims/{id}", claimId))
+        mvc.perform(get("/claims/{id}", claimId).with(jwtFor(volunteer, "VOLUNTEER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.claimId").value(claimId))
                 .andExpect(jsonPath("$.status").value(ClaimStatus.DELIVERED.name()));
 
-        mvc.perform(get("/claims/{id}", UUID.randomUUID()))
+        mvc.perform(get("/claims/{id}", UUID.randomUUID()).with(jwtFor(volunteer, "VOLUNTEER")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
@@ -167,8 +187,8 @@ class ClaimLifecycleIntegrationTest {
 
         // Fulfill the need completely so status flips to FULFILLED
         String claimId = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 5, reqVersion);
-        mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", "vol-1")).andExpect(status().isOk());
-        mvc.perform(post("/claims/{id}/deliver", claimId).header("X-Actor-Id", "vol-1")).andExpect(status().isOk());
+        mvc.perform(post("/claims/{id}/pickup", claimId).with(jwtFor("vol-1", "VOLUNTEER"))).andExpect(status().isOk());
+        mvc.perform(post("/claims/{id}/deliver", claimId).with(jwtFor("vol-1", "VOLUNTEER"))).andExpect(status().isOk());
 
         // Attempting another claim against the closed need
         createClaim("vol-2", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 1, reqVersion)
@@ -246,7 +266,7 @@ class ClaimLifecycleIntegrationTest {
                 .expressionAttributeValues(Map.of(":past", AttributeValue.fromN(Long.toString(pastEpoch))))
                 .build());
 
-        mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/pickup", claimId).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CLAIM_EXPIRED"));
     }
@@ -263,7 +283,7 @@ class ClaimLifecycleIntegrationTest {
 
         String claimId = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
-        mvc.perform(post("/claims/{id}/deliver", claimId).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/deliver", claimId).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_TRANSITION"));
     }
@@ -281,10 +301,10 @@ class ClaimLifecycleIntegrationTest {
         // Pickup then cancel -> 200, stock and need restored
         String claimId1 = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 4, reqVersion);
 
-        mvc.perform(post("/claims/{id}/pickup", claimId1).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/pickup", claimId1).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isOk());
 
-        mvc.perform(post("/claims/{id}/cancel", claimId1).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/cancel", claimId1).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(ClaimStatus.CANCELLED.name()));
 
@@ -294,12 +314,12 @@ class ClaimLifecycleIntegrationTest {
         // Pickup + deliver then cancel -> 409 INVALID_TRANSITION
         String claimId2 = createAndApproveClaim("vol-1", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
-        mvc.perform(post("/claims/{id}/pickup", claimId2).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/pickup", claimId2).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isOk());
-        mvc.perform(post("/claims/{id}/deliver", claimId2).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/deliver", claimId2).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isOk());
 
-        mvc.perform(post("/claims/{id}/cancel", claimId2).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/cancel", claimId2).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_TRANSITION"));
     }
@@ -320,7 +340,7 @@ class ClaimLifecycleIntegrationTest {
                 .andReturnJson();
         String claimId1 = req1.get("claimId").asText();
 
-        mvc.perform(post("/claims/{id}/cancel", claimId1).header("X-Actor-Id", "vol-1"))
+        mvc.perform(post("/claims/{id}/cancel", claimId1).with(jwtFor("vol-1", "VOLUNTEER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(ClaimStatus.CANCELLED.name()));
 
@@ -333,7 +353,7 @@ class ClaimLifecycleIntegrationTest {
                 .andReturnJson();
         String claimId2 = req2.get("claimId").asText();
 
-        mvc.perform(post("/claims/{id}/decline", claimId2).header("X-Actor-Id", "coord-1"))
+        mvc.perform(post("/claims/{id}/decline", claimId2).with(jwtFor("coord-1", "INVENTORY_MANAGER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value(ClaimStatus.DECLINED.name()));
 
@@ -353,11 +373,11 @@ class ClaimLifecycleIntegrationTest {
 
         String claimId = createAndApproveClaim("vol-owner", UUID.randomUUID(), cpId, ITEM_TYPE, shelterId, 2, reqVersion);
 
-        mvc.perform(post("/claims/{id}/pickup", claimId).header("X-Actor-Id", "vol-intruder"))
+        mvc.perform(post("/claims/{id}/pickup", claimId).with(jwtFor("vol-intruder", "VOLUNTEER")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        mvc.perform(post("/claims/{id}/cancel", claimId).header("X-Actor-Id", "vol-intruder"))
+        mvc.perform(post("/claims/{id}/cancel", claimId).with(jwtFor("vol-intruder", "VOLUNTEER")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -392,7 +412,7 @@ class ClaimLifecycleIntegrationTest {
                 "shelterId", "sh-1",
                 "quantity", 1));
         mvc.perform(post("/claims")
-                        .header("X-Actor-Id", "vol-1")
+                        .with(jwtFor("vol-1", "VOLUNTEER"))
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(badEnum))
@@ -406,7 +426,7 @@ class ClaimLifecycleIntegrationTest {
                 "shelterId", "sh-1",
                 "quantity", 0));
         mvc.perform(post("/claims")
-                        .header("X-Actor-Id", "vol-1")
+                        .with(jwtFor("vol-1", "VOLUNTEER"))
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(badQty))
@@ -417,12 +437,12 @@ class ClaimLifecycleIntegrationTest {
     }
 
     @Test
-    void claims_withoutActorIdHeader_returns400() throws Exception {
+    void claims_withoutAuthToken_returns401() throws Exception {
         mvc.perform(get("/claims/mine"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnauthorized());
 
-        mvc.perform(get("/claims/mine").header("X-Actor-Id", "   "))
-                .andExpect(status().isBadRequest());
+        mvc.perform(get("/claims/mine").header("X-Actor-Id", "vol-1"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -433,23 +453,23 @@ class ClaimLifecycleIntegrationTest {
                 "itemType", "BLANKET", "qty", 1));
 
         // Missing -> IDEMPOTENCY_KEY_REQUIRED
-        mvc.perform(post("/claims").header("X-Actor-Id", "vol-1")
+        mvc.perform(post("/claims").with(jwtFor("vol-1", "VOLUNTEER"))
                         .contentType(MediaType.APPLICATION_JSON).content(claimBody))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REQUIRED"));
 
-        mvc.perform(post("/collection-points/cp-1/donations").header("X-Actor-Id", "coord-1")
+        mvc.perform(post("/collection-points/cp-1/donations").with(jwtFor("coord-1", "INVENTORY_MANAGER"))
                         .contentType(MediaType.APPLICATION_JSON).content(donationBody))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REQUIRED"));
 
         // Non-UUID -> INVALID_IDEMPOTENCY_KEY
-        mvc.perform(post("/claims").header("X-Actor-Id", "vol-1").header("Idempotency-Key", "not-a-uuid")
+        mvc.perform(post("/claims").with(jwtFor("vol-1", "VOLUNTEER")).header("Idempotency-Key", "not-a-uuid")
                         .contentType(MediaType.APPLICATION_JSON).content(claimBody))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
 
-        mvc.perform(post("/collection-points/cp-1/donations").header("X-Actor-Id", "coord-1").header("Idempotency-Key", "not-a-uuid")
+        mvc.perform(post("/collection-points/cp-1/donations").with(jwtFor("coord-1", "INVENTORY_MANAGER")).header("Idempotency-Key", "not-a-uuid")
                         .contentType(MediaType.APPLICATION_JSON).content(donationBody))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_IDEMPOTENCY_KEY"));
@@ -476,7 +496,7 @@ class ClaimLifecycleIntegrationTest {
     private void donate(String cpId, String itemType, int qty, String actorId) throws Exception {
         String submitBody = mvc.perform(post("/collection-points/{cpId}/donations", cpId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Actor-Id", actorId)
+                        .with(jwtFor(actorId, "INVENTORY_MANAGER"))
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .content(mapper.writeValueAsString(Map.of(
                                 "itemType", itemType,
@@ -489,7 +509,7 @@ class ClaimLifecycleIntegrationTest {
         String donationId = mapper.readTree(submitBody).get("donationId").asText();
 
         mvc.perform(post("/donations/{donationId}/confirm", donationId)
-                        .header("X-Actor-Id", actorId))
+                        .with(jwtFor(actorId, "INVENTORY_MANAGER")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("RECEIVED"));
     }
@@ -499,6 +519,7 @@ class ClaimLifecycleIntegrationTest {
                 "itemType", itemType,
                 "needed", needed));
         MvcResult res = mvc.perform(put("/shelters/{shelterId}/requests", shelterId)
+                        .with(jwtFor("coord-1", "INVENTORY_MANAGER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
@@ -516,7 +537,7 @@ class ClaimLifecycleIntegrationTest {
                 "quantity", qty,
                 "requestVersion", reqVersion));
         var actions = mvc.perform(post("/claims")
-                .header("X-Actor-Id", actorId)
+                .with(jwtFor(actorId, "VOLUNTEER"))
                 .header("Idempotency-Key", idemKey.toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
@@ -525,7 +546,7 @@ class ClaimLifecycleIntegrationTest {
 
     private ClaimResultActions approveClaim(String claimId, String coordinatorId) throws Exception {
         var actions = mvc.perform(post("/claims/{id}/approve", claimId)
-                .header("X-Actor-Id", coordinatorId));
+                .with(jwtFor(coordinatorId, "INVENTORY_MANAGER")));
         return new ClaimResultActions(actions, mapper);
     }
 

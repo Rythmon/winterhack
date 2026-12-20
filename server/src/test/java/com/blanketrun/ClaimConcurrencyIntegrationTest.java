@@ -11,11 +11,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
+
+import java.time.Instant;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class ClaimConcurrencyIntegrationTest {
 
     private static final String ITEM_TYPE = "BLANKET";
@@ -43,6 +51,21 @@ class ClaimConcurrencyIntegrationTest {
     @Autowired ShelterRequestRepository shelterRequestRepository;
     @Autowired DynamoDbClient dynamoDbClient;
     @Autowired TableNames tableNames;
+    @MockitoBean JwtDecoder jwtDecoder;
+
+    private static SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor jwtFor(String actorId, String role) {
+        return SecurityMockMvcRequestPostProcessors.jwt()
+                .jwt(Jwt.withTokenValue("test-jwt")
+                        .header("alg", "RS256")
+                        .subject(actorId)
+                        .issuedAt(Instant.now())
+                        .expiresAt(Instant.now().plusSeconds(300))
+                        .claim("token_use", "access")
+                        .claim("client_id", "1v5fcj2r8t1k053ivf8504mtae")
+                        .claim("cognito:groups", List.of(role))
+                        .build())
+                .authorities(() -> "ROLE_" + role);
+    }
 
     @Test
     void twentyParallelClaimsOnFiveUnits_exactlyFiveSucceedAndInvariantsHold() throws Exception {
@@ -66,7 +89,7 @@ class ClaimConcurrencyIntegrationTest {
                     "requestVersion", reqVersion));
 
             MvcResult createRes = mvc.perform(post("/claims")
-                            .header("X-Actor-Id", volunteerId)
+                            .with(jwtFor(volunteerId, "VOLUNTEER"))
                             .header("Idempotency-Key", UUID.randomUUID().toString())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(body))
@@ -89,7 +112,7 @@ class ClaimConcurrencyIntegrationTest {
                 start.await();
 
                 MvcResult res = mvc.perform(post("/claims/{claimId}/approve", claimId)
-                                .header("X-Actor-Id", coordinatorId))
+                                .with(jwtFor(coordinatorId, "INVENTORY_MANAGER")))
                         .andReturn();
 
                 int statusCode = res.getResponse().getStatus();
@@ -162,7 +185,7 @@ class ClaimConcurrencyIntegrationTest {
     private void donate(String cpId, String itemType, int qty, String actorId) throws Exception {
         String body = mapper.writeValueAsString(Map.of("itemType", itemType, "qty", qty));
         MvcResult submitRes = mvc.perform(post("/collection-points/{cpId}/donations", cpId)
-                        .header("X-Actor-Id", actorId)
+                        .with(jwtFor(actorId, "INVENTORY_MANAGER"))
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -173,7 +196,7 @@ class ClaimConcurrencyIntegrationTest {
                 .get("donationId").asText();
 
         MvcResult confirmRes = mvc.perform(post("/donations/{donationId}/confirm", donationId)
-                        .header("X-Actor-Id", actorId))
+                        .with(jwtFor(actorId, "INVENTORY_MANAGER")))
                 .andExpect(status().isOk())
                 .andReturn();
 
@@ -184,6 +207,7 @@ class ClaimConcurrencyIntegrationTest {
     private long upsertNeed(String shelterId, String itemType, int needed) throws Exception {
         String body = mapper.writeValueAsString(Map.of("itemType", itemType, "needed", needed));
         MvcResult res = mvc.perform(put("/shelters/{shelterId}/requests", shelterId)
+                        .with(jwtFor("coord-1", "INVENTORY_MANAGER"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())

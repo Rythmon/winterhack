@@ -21,7 +21,7 @@ from botocore.exceptions import ClientError
 
 def _get_ddb():
     endpoint_url = os.getenv("DYNAMODB_ENDPOINT_URL", "http://localhost:8000")
-    region = os.getenv("AWS_DEFAULT_REGION", "ap-south-1")
+    region = os.getenv("AWS_DEFAULT_REGION", "ap-southeast-2")
     return (
         boto3.client("dynamodb", endpoint_url=endpoint_url, region_name=region),
         boto3.resource("dynamodb", endpoint_url=endpoint_url, region_name=region),
@@ -77,13 +77,14 @@ def ensure_tables(client: Any) -> None:
                 {"AttributeName": "shelterId", "AttributeType": "S"},
                 {"AttributeName": "itemType", "AttributeType": "S"},
                 {"AttributeName": "status", "AttributeType": "S"},
+                {"AttributeName": "shelterItemKey", "AttributeType": "S"},
             ],
             "GlobalSecondaryIndexes": [
                 {
                     "IndexName": "status-index",
                     "KeySchema": [
                         {"AttributeName": "status", "KeyType": "HASH"},
-                        {"AttributeName": "shelterId", "KeyType": "RANGE"},
+                        {"AttributeName": "shelterItemKey", "KeyType": "RANGE"},
                     ],
                     "Projection": {"ProjectionType": "ALL"},
                 }

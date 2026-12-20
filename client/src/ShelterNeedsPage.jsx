@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { api } from './api';
+import { api, canonicalFlowEnabled } from './api';
 import { Banner, Empty, Icon, ITEM_TYPES, PageHead, SkeletonRows, StatusPill, Urgency, fmt, itemLabel, useLoad } from './ui.jsx';
 
-export default function ShelterNeedsPage() {
-  const { data: shelters, error } = useLoad(() => api.getShelters(), []);
+export default function ShelterNeedsPage({ volunteerOnly = false }) {
+  const { data: shelters, error } = useLoad(() => (volunteerOnly || canonicalFlowEnabled ? [] : api.getShelters()), [volunteerOnly]);
   const [selId, setSelId] = useState(null);
   const [view, setView] = useState('list');
   const [form, setForm] = useState({ itemType: 'BLANKET', needed: 50 });
@@ -32,20 +32,26 @@ export default function ShelterNeedsPage() {
   }
 
   const { data: communityNeeds, reload: reloadCommunityNeeds } = useLoad(() => api.getCommunityRequests(), []);
-  const [communityForm, setCommunityForm] = useState({ title: '', address: '', itemType: 'BLANKET', quantity: 10, urgency: 3 });
+  const [communityForm, setCommunityForm] = useState({ title: '', address: '', itemType: 'BLANKET', quantity: 10, urgency: 3, latitude: '', longitude: '' });
 
   async function saveCommunityNeed(e) {
     e.preventDefault();
     const quantity = Number(communityForm.quantity);
     if (!communityForm.title.trim() || !communityForm.address.trim() || quantity < 1) return;
+    const latitude = communityForm.latitude === '' ? null : Number(communityForm.latitude);
+    const longitude = communityForm.longitude === '' ? null : Number(communityForm.longitude);
+    if (canonicalFlowEnabled && (latitude == null || longitude == null || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || (latitude === 0 && longitude === 0))) {
+      setNotice({ kind: 'err', text: 'Enter valid destination latitude and longitude so the delivery can be planned.' });
+      return;
+    }
     try {
       const need = await api.createCommunityRequest({
         title: communityForm.title.trim(), address: communityForm.address.trim(), itemType: communityForm.itemType,
-        quantity, urgency: Number(communityForm.urgency),
+        quantity, urgency: Number(communityForm.urgency), latitude, longitude,
       });
       reloadCommunityNeeds();
-      setCommunityForm({ title: '', address: '', itemType: 'BLANKET', quantity: 10, urgency: 3 });
-      setNotice({ kind: 'ok', text: `Community request raised: ${fmt(quantity)} × ${itemLabel(need.itemType)} at ${need.address}.` });
+      setCommunityForm({ title: '', address: '', itemType: 'BLANKET', quantity: 10, urgency: 3, latitude: '', longitude: '' });
+      setNotice({ kind: 'ok', text: `Shelter need raised: ${fmt(quantity)} × ${itemLabel(need.itemType)} at ${need.address}.` });
     } catch (err) {
       setNotice({ kind: 'err', text: err?.message || 'The community request could not be saved.' });
     }
@@ -53,35 +59,39 @@ export default function ShelterNeedsPage() {
 
   return (
     <>
-      <PageHead eyebrow="Shelters" title="What each shelter needs" lede="Create or update a shelter's request. Volunteers see these as runs once stock is available." />
+      <PageHead eyebrow="Shelters" title={volunteerOnly ? 'Raise a shelter request' : 'What each shelter needs'} lede={volunteerOnly ? 'Tell us where clothes are needed and how many. Volunteers can then find this destination in Nearby runs.' : canonicalFlowEnabled ? 'Volunteer-raised shelter needs are listed here. Distribution is planned from confirmed hub stock.' : "Create or update a shelter's request. Volunteers see these as runs once stock is available."} />
       {error && <div style={{ marginBottom: 20 }}><Banner kind="err">{error}</Banner></div>}
       {notice && <div style={{ marginBottom: 20 }}><Banner kind={notice.kind} onClose={() => setNotice(null)}>{notice.text}</Banner></div>}
 
-      <section className="panel" style={{ marginBottom: 20 }}>
-        <div className="panel-head"><div><h2 className="panel-title">Raise a request at a location</h2><div className="row-sub">Volunteers can request inventory for a local shelter or community point.</div></div></div>
+      {(volunteerOnly || !canonicalFlowEnabled) && <section className="panel" style={{ marginBottom: 20 }}>
+        <div className="panel-head"><div><h2 className="panel-title">Raise a request for a shelter</h2><div className="row-sub">Enter a shelter or relief location, even if it is not listed yet.</div></div></div>
         <form className="panel-body form" onSubmit={saveCommunityNeed}>
           <div className="form-row">
-            <div className="field"><label className="label" htmlFor="need-title">Shelter or point name</label><input id="need-title" className="input" value={communityForm.title} onChange={(e) => setCommunityForm((f) => ({ ...f, title: e.target.value }))} placeholder="Night shelter near station" required /></div>
+            <div className="field"><label className="label" htmlFor="need-title">Shelter name</label><input id="need-title" className="input" value={communityForm.title} onChange={(e) => setCommunityForm((f) => ({ ...f, title: e.target.value }))} placeholder="Night shelter near station" required /></div>
             <div className="field"><label className="label" htmlFor="need-address">Location address</label><input id="need-address" className="input" value={communityForm.address} onChange={(e) => setCommunityForm((f) => ({ ...f, address: e.target.value }))} placeholder="Address or landmark" required /></div>
           </div>
+          {canonicalFlowEnabled && <div className="form-row">
+            <div className="field"><label className="label" htmlFor="need-latitude">Destination latitude</label><input id="need-latitude" className="input num" type="number" step="any" min="-90" max="90" value={communityForm.latitude} onChange={(e) => setCommunityForm((f) => ({ ...f, latitude: e.target.value }))} required /></div>
+            <div className="field"><label className="label" htmlFor="need-longitude">Destination longitude</label><input id="need-longitude" className="input num" type="number" step="any" min="-180" max="180" value={communityForm.longitude} onChange={(e) => setCommunityForm((f) => ({ ...f, longitude: e.target.value }))} required /></div>
+          </div>}
           <div className="form-row">
             <div className="field"><label className="label" htmlFor="need-item">Item needed</label><select id="need-item" className="select" value={communityForm.itemType} onChange={(e) => setCommunityForm((f) => ({ ...f, itemType: e.target.value }))}>{ITEM_TYPES.map((item) => <option key={item} value={item}>{itemLabel(item)}</option>)}</select></div>
             <div className="field"><label className="label" htmlFor="need-quantity">Quantity needed</label><input id="need-quantity" className="input num" type="number" min="1" value={communityForm.quantity} onChange={(e) => setCommunityForm((f) => ({ ...f, quantity: e.target.value }))} required /></div>
           </div>
           <div className="form-actions"><button className="btn btn--primary" type="submit">Raise request</button></div>
         </form>
-      </section>
+      </section>}
 
       {communityNeeds?.length > 0 && <section className="panel" style={{ marginBottom: 20 }}><div className="panel-head"><h2 className="panel-title">Volunteer-raised requests</h2></div><ul className="rows">{communityNeeds.map((need) => <li key={need.id} className="row"><div className="row-main"><div className="row-title">{need.title}</div><div className="row-sub">{need.address} · {need.quantity} × {itemLabel(need.itemType)}</div></div><Urgency level={need.urgency} /></li>)}</ul></section>}
 
-      <div className="master" data-view={view}>
+      {!volunteerOnly && !canonicalFlowEnabled && <div className="master" data-view={view}>
         <section className="panel master-list" aria-label="Shelters">
           {!shelters ? <SkeletonRows /> : shelters.length === 0 ? <Empty title="No shelters" /> : (
             <ul className="rows rows--select">
               {shelters.map((s) => (
                 <li key={s.id}>
                   <button type="button" className="select-row" aria-current={String(s.id) === String(selId)} onClick={() => { setSelId(s.id); setView('detail'); setNotice(null); }}>
-                    <span className="row-main"><span className="row-title">{s.name}</span><span className="row-sub">{s.address}</span></span>
+                    <span className="row-main"><span className="row-title">{s.name}</span><span className="row-sub">{s.address}{s.clusterId ? ` \u00b7 Cluster ${s.clusterId}` : ''}</span></span>
                     {s.urgency != null && <span className="row-end"><Urgency level={s.urgency} /></span>}
                   </button>
                 </li>
@@ -94,7 +104,7 @@ export default function ShelterNeedsPage() {
           <button type="button" className="btn btn--ghost btn--sm back-btn" onClick={() => setView('list')}><Icon name="back" size={15} /> All shelters</button>
           {!sel ? <Empty title="Select a shelter">Choose a shelter to see and edit its requests.</Empty> : (
             <>
-              <div className="panel-head"><div><h2 className="panel-title">{sel.name}</h2><div className="row-sub">{sel.address}</div></div></div>
+              <div className="panel-head"><div><h2 className="panel-title">{sel.name}</h2><div className="row-sub">{sel.address}{sel.clusterId ? ` \u00b7 Cluster ${sel.clusterId}` : ' \u00b7 Unclustered'}</div></div></div>
               {!needs ? <SkeletonRows count={3} /> : needs.length === 0 ? <Empty title="No requests yet">Add the first one below.</Empty> : (
                 <ul className="needs">
                   {needs.map((n) => {
@@ -133,7 +143,7 @@ export default function ShelterNeedsPage() {
             </>
           )}
         </section>
-      </div>
+      </div>}
     </>
   );
 }

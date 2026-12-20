@@ -120,10 +120,10 @@ flowchart LR
 | `BlanketRun_CollectionPoints` | PK: `cpId` (`S`) | — |
 | `BlanketRun_Stock` | PK: `cpId` (`S`), SK: `itemType` (`S`) | — |
 | `BlanketRun_Shelters` | PK: `shelterId` (`S`) | — (`clusterId`, `clusterAssignedAt`, `urgency`) |
-| `BlanketRun_ShelterRequests` | PK: `shelterId` (`S`), SK: `itemType` (`S`) | `status-index`: PK `status` (`S`), SK `shelterId` (`S`) |
+| `BlanketRun_ShelterRequests` | PK: `shelterId` (`S`), SK: `itemType` (`S`) | `status-index`: PK `status` (`S`), SK `shelterItemKey` (`S`) |
 | `BlanketRun_Claims` | PK: `claimId` (`S`) | `active-expiry-index`: PK `activeExpiryPk` (`S`), SK `expiresAt` (`N`)<br>`shelter-item-index`: PK `shelterItemKey` (`S`), SK `statusCreatedAtClaimId` (`S`)<br>`volunteerId-index`: PK `volunteerId` (`S`), SK `createdAtClaimId` (`S`)<br>`cp-claims-index`: PK `cpId` (`S`), SK `statusCreatedAtClaimId` (`S`) |
 | `BlanketRun_StockLedger` | PK: `cpId` (`S`), SK: `eventKey` (`S`) | — |
-| `BlanketRun_Idempotency` | PK: `scopedkey` (`S`) | TTL enabled on `ttl` (`N`) |
+| `BlanketRun_Idempotency` | PK: `scopedKey` (`S`) | TTL enabled on `ttl` (`N`) |
 | `BlanketRun_RouteCache` | PK: `cpId` (`S`), SK: `clusterId` (`S`) | Cached `(cpId, clusterId)` GraphHopper `roadDistanceKm`, `durationSec`, `source`, `centroidLat/Lng`, `updatedAt` |
 
 *(Note: `status-expires-index` from early drafts is retired in favor of sparse `active-expiry-index`.)*

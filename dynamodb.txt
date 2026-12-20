@@ -1,0 +1,69 @@
+BLANKETRUN - DYNAMODB SCHEMA FOR THE FINAL FLOW
+
+Purpose
+This is the table-creation and migration checklist for the volunteer-need -> optimizer -> hub runs -> FCFS manager approval -> verified delivery flow. DynamoDB tables alone do not enforce the workflow: the backend must use conditional writes/TransactWriteItems and the Lambda must return a versioned plan. Use the same table names and attribute types in AWS, Spring TableNames, Python Lambda configuration, SAM IAM policies and local setup scripts. Region must match the API and Lambda deployment.
+
+Existing tables to KEEP and extend
+
+1. BlanketRun_CollectionPoints
+   PK cpId (S). Fields: name, address, lat, lng, active, version. The donor route strip may display only "Collection hub", but the selected hub ID/address/coordinates remain stored for dropoff and distance planning.
+
+2. BlanketRun_Stock
+   PK cpId (S), SK itemType (S). Existing fields: available, reserved, delivered, totalDonated, version, updatedAt. Add openCommitted and inTransit counters (N, default 0). Invariant: available is already net of hard reservations; plannableQty = available - openCommitted. Publishing an OPEN run increases openCommitted only. Approval atomically moves qty from openCommitted and available into reserved. Pickup moves reserved to inTransit. Verified delivery moves inTransit to delivered. Pre-pickup backoff returns reserved to available. A post-pickup failure requires physical reconciliation. Every transition checks nonnegative quantities and version; use StockLedger in the same transaction. Do not also subtract reserved from available in optimizer input.
+
+3. BlanketRun_Donations
+   PK donationId (S). Keep cpId-index (PK cpId, SK createdAt) and donorId-index (PK donorId, SK createdAt). Fields: donorId, cpId, itemType, qty, status, createdAt, confirmedAt, optional shortageId. A SUBMITTED listing is not stock. Manager confirmation conditionally changes status once and increments Stock.available + totalDonated with a ledger entry. If shortageId is present, verify matching item type; the shortage changes only after confirmed stock and replanning.
+
+4. BlanketRun_StockLedger
+   PK cpId (S), SK eventKey (S). Record unique donation, open-commit, reserve, pickup, delivery, release, return/loss and manual-adjustment events. eventKey must be deterministic per transition to avoid double counting.
+
+5. BlanketRun_Idempotency
+   PK scopedKey (S). Keep requestHash, createdAt and ttl (N, epoch seconds). Scope keys by actor + action + idempotency key. Enable TTL on ttl. A retry with the same key and different payload must fail. Do not TTL stock/claim/delivery audit records.
+
+6. BlanketRun_RouteCache (optional reuse)
+   Existing PK cpId (S), SK clusterId (S). Free-entry destinations have no required clusterId, so either use a documented destination key such as NEED#needId in this cache after adapting the reader, or use direct distance calculation until a destination-key cache is implemented. Never assume an unlisted shelter is already in BlanketRun_Shelters.
+
+NEW canonical tables and indexes to create
+
+7. BlanketRun_Needs
+   PK needId (S). Fields: creatorId, destinationName, address, lat, lng, itemType, requestedQty, deliveredQty, activeRunQty, unallocatedQty, urgency, status, version, createdAt, updatedAt. A validated volunteer submission starts OPEN. Add status-created-index: PK status (S), SK createdAtNeedId (S); creator-created-index: PK creatorId (S), SK createdAtNeedId (S). Query OPEN needs for optimization and /needs; query creator history for /needs/mine. Need edits/cancellation use version conditions. requestedQty = deliveredQty + activeRunQty + unallocatedQty at the published-plan boundary.
+
+8. BlanketRun_Plans
+   PK planId (S), deterministic from needId + source snapshot hash. Fields: optimizerBatchId, needId, sourceHash, source need/stock/run versions, status=PUBLISHED|FAILED|SUPERSEDED, legCount, createdAt, publishedAt, error. The backend publishes one need's complete allocation in ONE DynamoDB transaction: retire/release its old OPEN legs, create all new hub run legs, change Stock.openCommitted, Need counters, Shortage and Plan status together with version conditions. A three-hub need therefore appears as three runs or none. Multiple independent needs may publish in separate transactions; shared Stock.version conflicts cause a replan/retry. Keep the transaction within DynamoDB's action limit; if one need is too large, fail visibly and redesign/bound its plan instead of exposing a partial allocation. Keep failed plan records for retry/audit.
+
+9. BlanketRun_Runs
+   PK runId (S), deterministic from plan/need/hub/item leg. Fields: planId, needId, hubId, itemType, qty, destination snapshot, hub snapshot, distanceKm, status=OPEN|TAKEN|IN_TRANSIT|DELIVERY_REPORTED|DELIVERED|CANCELLED|EXPIRED|REPLAN, volunteerId, nextRequestSeq (N), queueVersion (N), pledgedTotal (N), pledgedCount (N), version, createdAt, updatedAt. Add status-created-index: PK status (S), SK createdAtRunId (S), for public TAKEN/IN_TRANSIT and manager views. Add pickup-cell-status-index: PK pickupCellStatus (S, e.g. geohash cell + '#OPEN'), SK createdAtRunId (S), for /runs/nearby; backend queries neighbouring cells then checks exact radius. Remove/change pickupCellStatus when a run leaves OPEN so it drops out of nearby queries. Add need-created-index: PK needId (S), SK createdAtRunId (S), for conservation/replanning. Add volunteer-created-index: PK volunteerId (S), SK createdAtRunId (S), for /runs/mine. The per-need transaction creates all new legs and publishes their plan together. A changed plan may supersede OPEN runs, never TAKEN or in-transit runs.
+
+10. BlanketRun_RunRequests
+    PK runId (S), SK requestKey (S). Request item key = REQ#<zero-padded sequence>; guard item key = VOL#<volunteerId> in the same run partition. Fields on request item: requestId (encode runId + sequence so the decision API can locate it without an eventually consistent GSI), sequence (N), volunteerId, status=PENDING|APPROVED|DECLINED|WITHDRAWN|SUPERSEDED, createdAt, decidedAt, reason. Add status-created-index: PK status (S), SK createdAtRequestId (S), for the manager's global oldest-first inbox. Add volunteer-created-index: PK volunteerId (S), SK createdAtRequestId (S), for a volunteer's request history. On POST, strongly read Run.nextRequestSeq, then transact Put request, Put volunteer guard, and Update Run.nextRequestSeq/queueVersion with an expected-version condition; retry transaction conflicts. This assigns a monotonic per-run ticket. Approval strongly queries the run partition for the lowest PENDING sequence and conditionally changes both request and Run using queueVersion. The GSI is for display, NOT the authority for FCFS. New requests on TAKEN runs fail. A republished run gets a fresh runId/queue.
+
+11. BlanketRun_Shortages
+    PK shortageId (S, deterministic needId#itemType). Fields: needId, itemType, unmetQty, destinationName, locality, lat, lng, status=OPEN|CLOSED, planId, version, updatedAt. Add status-updated-index: PK status (S), SK updatedAtShortageId (S), for donor dashboard. On plan publication, upsert exact unmet quantity or close the shortage. Donor listings and money promises do not reduce it. Optionally add localityCellStatus-index (PK localityCellStatus, SK updatedAtShortageId) if location-filtered donor queries are needed at scale.
+
+12. BlanketRun_Contributions
+    PK runId (S), SK promiseId (S). Fields: contributorId, amountInr (N, integer > 0), status=PROMISED|CANCELLED|CANCELLED_RUN, note, createdAt, updatedAt. Add contributor-created-index: PK contributorId (S), SK createdAtPromiseId (S), for own promises. POST/DELETE checks Run is TAKEN or IN_TRANSIT and actor owns the promise for cancellation; transact promise status with Run.pledgedTotal/count updates, never with Stock or Needs. Keep contributor identity private from other users; GET summary returns totalPromised, count and current actor's myPromise. No payment status or gateway fields.
+
+13. BlanketRun_VolunteerApplications
+    PK applicantId (S), SK recordKey (S). CURRENT item holds latest status/applicationId; APP#<createdAt>#<applicationId> items keep history. Fields: status=PENDING|APPROVING|APPROVED|DECLINED|SYNC_FAILED, createdAt, decidedAt, managerId, reason. Add status-created-index on application items only: PK statusIndexPk (S), SK createdAtApplicationId (S), for manager inbox; omit these two index attributes on CURRENT so it does not appear twice. Conditional transaction prevents a second PENDING application for one donor. Cognito group update happens through backend; mark effective APPROVED only after Cognito succeeds. Preserve DONOR group when adding VOLUNTEER.
+
+14. BlanketRun_DeliveryReports
+    PK reportId (S), deterministic from runId + report attempt. Fields: runId, volunteerId, deliveredQty, receivedBy, note, status=PENDING|VERIFIED|DISPUTED, reportedAt, decidedAt, managerId, reason. Add status-reported-index: PK status (S), SK reportedAtReportId (S), for manager inbox. Add run-reported-index: PK runId (S), SK reportedAtReportId (S), for run history. One pending report per run. A verified report atomically changes Run and Need counters, Stock.inTransit/delivered and ledger. A disputed or partial report stays in transit until physical reconciliation.
+
+Streams, IAM, and provisioning
+- Enable NEW_AND_OLD_IMAGES Streams on canonical Needs, Stock and Runs if streams trigger replanning; filter no-op/optimizer-origin changes to prevent loops. Streams are at-least-once, so plan IDs and writes must be idempotent. Existing ShelterRequests stream is legacy and must not drive the new need flow after migration.
+- API role needs TransactWriteItems and read/write access only to the canonical tables it owns. Optimizer Lambda needs read access to Needs, CollectionPoints, Stock, Runs and optional RouteCache; it must NOT write Stock, Runs, requests, contributions or applications. Update IAM resource ARNs for table indexes and stream ARNs where used.
+- Use on-demand/PAY_PER_REQUEST initially. Define attribute types for every table and GSI key in IaC. Use paginated Query, not Scan, for OPEN runs, manager inboxes and donor shortages. GSI reads are eventually consistent; critical approval, stock and need checks use strongly consistent base-table reads plus conditional transactions.
+- New tables are not currently declared as AWS::DynamoDB::Table resources in template.yaml. The local setup script currently provisions only part of the old schema. Add the new tables and indexes to an IaC migration/local setup before setting VITE_CANONICAL_FLOW=true. Avoid replacing/deleting live existing tables. Backfill or retire CommunityRequests, CommunityRuns, ShelterRequests and Claims; do not keep both old and new claim paths consuming Stock.
+
+Minimum data checks before frontend cutover
+1. Donor listing leaves Stock.available unchanged; manager confirmation increments it exactly once.
+2. Need 30 + hubs A=12, B=10, C=8 -> one published plan, three OPEN run rows, Stock.openCommitted totals 12/10/8, shortage CLOSED.
+3. Repeated Lambda invocation creates no duplicate runs. Need 30 with only 20 plannable units -> OPEN shortage unmetQty=10.
+4. Two volunteers request one run -> distinct ordered sequence; only sequence 1 can be approved; concurrent approvals yield one TAKEN run and one reservation.
+5. Backoff before pickup returns reservation once. Failed delivery after pickup does not return stock until manager records a physical return.
+6. Only verified delivery increments deliveredQty. A money promise changes pledged total only; cancelling it does not touch stock or need quantity.
+
+Legacy tables present in code (migration only for the final flow)
+BlanketRun_Shelters, BlanketRun_ShelterRequests, BlanketRun_Claims,
+BlanketRun_DonationRequests, BlanketRun_CommunityRequests, BlanketRun_CommunityRuns.
+Do not delete them before data migration and disabling old write endpoints.

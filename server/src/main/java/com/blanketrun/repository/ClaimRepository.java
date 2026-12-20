@@ -49,7 +49,7 @@ public class ClaimRepository {
     private final TableNames tableNames;
     private final DynamoDbTable<Claim> claimTable;
     private final DynamoDbIndex<Claim> volunteerIndex;
-    private final DynamoDbIndex<Claim> statusExpiresIndex;
+    private final DynamoDbIndex<Claim> activeExpiryIndex;
     private final DynamoDbIndex<Claim> shelterItemIndex;
 
     public ClaimRepository(
@@ -62,7 +62,7 @@ public class ClaimRepository {
         this.tableNames = tableNames;
         this.claimTable = enhancedClient.table(tableNames.claims(), TableSchema.fromBean(Claim.class));
         this.volunteerIndex = claimTable.index("volunteerId-index");
-        this.statusExpiresIndex = claimTable.index("status-expires-index");
+        this.activeExpiryIndex = claimTable.index("active-expiry-index");
         this.shelterItemIndex = claimTable.index("shelter-item-index");
     }
 
@@ -87,14 +87,20 @@ public class ClaimRepository {
     }
 
     public List<Claim> findByStatus(ClaimStatus status) {
-        QueryEnhancedRequest req = QueryEnhancedRequest.builder()
-                .queryConditional(QueryConditional.keyEqualTo(
-                        Key.builder().partitionValue(status.name()).build()))
-                .scanIndexForward(true) // earliest expiresAt first
-                .build();
-
-        return statusExpiresIndex.query(req).stream()
-                .flatMap(page -> page.items().stream())
+        if (status == ClaimStatus.CLAIMED) {
+            QueryEnhancedRequest req = QueryEnhancedRequest.builder()
+                    .queryConditional(QueryConditional.keyEqualTo(
+                            Key.builder().partitionValue("ACTIVE").build()))
+                    .scanIndexForward(true)
+                    .build();
+            return activeExpiryIndex.query(req).stream()
+                    .flatMap(page -> page.items().stream())
+                    .filter(c -> c.getStatus() == status)
+                    .toList();
+        }
+        return claimTable.scan().items().stream()
+                .filter(c -> c.getStatus() == status)
+                .sorted(Comparator.comparing(Claim::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
@@ -115,11 +121,12 @@ public class ClaimRepository {
     public List<Claim> findExpiredByStatus(ClaimStatus status, long nowEpochSeconds) {
         QueryConditional cond = QueryConditional.sortLessThanOrEqualTo(
                 Key.builder()
-                        .partitionValue(status.name())
+                        .partitionValue("ACTIVE")
                         .sortValue(nowEpochSeconds)
                         .build());
-        return statusExpiresIndex.query(cond).stream()
+        return activeExpiryIndex.query(cond).stream()
                 .flatMap(page -> page.items().stream())
+                .filter(c -> c.getStatus() == status)
                 .toList();
     }
 

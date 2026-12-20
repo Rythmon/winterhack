@@ -19,6 +19,7 @@ import com.blanketrun.repository.ShelterRepository;
 import com.blanketrun.repository.ShelterRequestRepository;
 import com.blanketrun.repository.StockRepository;
 import com.blanketrun.util.Timestamps;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
@@ -206,6 +207,9 @@ public class StockService {
             donation.setStatus(DonationStatus.RECEIVED.name());
             donation.setConfirmedAt(Timestamps.format(now));
             donation.setConfirmedBy(actorId);
+            if (donationRequestService != null && donation.getRequestId() != null && !donation.getRequestId().isBlank()) {
+                donationRequestService.recordDonation(donation.getRequestId(), donation.getQty());
+            }
             return DonationResponse.from(donation);
         } catch (TransactionCanceledException ex) {
             if (isConditionFailureAt(ex, DonationRepository.IDX_CONFIRM_DONATION)) {

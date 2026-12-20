@@ -1,0 +1,159 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Optional Python Lambdas for Blanket Run (deployed separately from manually managed core resources)
+
+Parameters:
+  SheltersStreamArn:
+    Type: String
+    Description: Existing DynamoDB Stream ARN on BlanketRun_Shelters
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    MemorySize: 512
+    Timeout: 30
+
+Resources:
+  ClusterAssignerDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: BlanketRun-ClusterAssignerDLQ
+      MessageRetentionPeriod: 1209600
+  OptimizerLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: BlanketRun-OptimizerLambda
+      CodeUri: ../../python-lambdas/
+      Handler: lambdas.optimizer_lambda.handler.lambda_handler
+      Environment:
+        Variables:
+          CLAIMS_TABLE: BlanketRun_Claims
+          COLLECTION_POINTS_TABLE: BlanketRun_CollectionPoints
+          SHELTER_REQUESTS_TABLE: BlanketRun_ShelterRequests
+          SHELTERS_TABLE: BlanketRun_Shelters
+          STOCK_TABLE: BlanketRun_Stock
+          ROUTE_CACHE_TABLE: BlanketRun_RouteCache
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:BatchGetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_CollectionPoints
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Stock
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Shelters
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_ShelterRequests
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_ShelterRequests/index/status-index
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_RouteCache
+
+  ClusterAssignerLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: BlanketRun-ClusterAssignerLambda
+      CodeUri: ../../python-lambdas/
+      Handler: lambdas.cluster_assigner_lambda.handler.lambda_handler
+      Environment:
+        Variables:
+          COLLECTION_POINTS_TABLE: BlanketRun_CollectionPoints
+          SHELTERS_TABLE: BlanketRun_Shelters
+          STOCK_TABLE: BlanketRun_Stock
+          ROUTE_CACHE_TABLE: BlanketRun_RouteCache
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:Scan
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_CollectionPoints
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Stock
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Shelters
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:BatchWriteItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_RouteCache
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt ClusterAssignerDLQ.Arn
+      Events:
+        SheltersStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref SheltersStreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            MaximumRetryAttempts: 3
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            DestinationConfig:
+              OnFailure:
+                Destination: !GetAtt ClusterAssignerDLQ.Arn
+
+  BackorderSweeperLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: BlanketRun-BackorderSweeperLambda
+      CodeUri: ../../python-lambdas/
+      Handler: lambdas.backorder_sweeper_lambda.handler.lambda_handler
+      Environment:
+        Variables:
+          CLAIMS_TABLE: BlanketRun_Claims
+          STOCK_TABLE: BlanketRun_Stock
+          STOCK_LEDGER_TABLE: BlanketRun_StockLedger
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims/index/active-expiry-index
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Claims
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_Stock
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/BlanketRun_StockLedger
+      Events:
+        SweeperSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Input: '{"action":"SWEEP_AND_ALERT"}'
+
+Outputs:
+  OptimizerFunctionName:
+    Value: !Ref OptimizerLambda
+  OptimizerFunctionArn:
+    Value: !GetAtt OptimizerLambda.Arn
+  ClusterAssignerFunctionArn:
+    Value: !GetAtt ClusterAssignerLambda.Arn
+  BackorderSweeperFunctionArn:
+    Value: !GetAtt BackorderSweeperLambda.Arn
+  ClusterAssignerDLQUrl:
+    Value: !Ref ClusterAssignerDLQ

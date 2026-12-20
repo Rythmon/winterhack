@@ -83,7 +83,7 @@ export function BrandMark({ size = 28 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 28 28" aria-hidden="true" focusable="false" className="brandmark">
       <rect width="28" height="28" rx="6" fill="currentColor" />
-      <path d="M6 10h16M6 14h16M6 18h10" stroke="#f6f3ec" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M6 10h16M6 14h16M6 18h10" stroke="#f4f8fb" strokeWidth="1.6" strokeLinecap="round" />
       <path d="M6 18h10" stroke="#e08a5f" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
