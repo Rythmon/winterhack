@@ -1,0 +1,203 @@
+name: Deploy Backend to AWS Lambda
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "server/**"
+      - "python-lambdas/**"
+      - "AWS-Service/**"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch:
+    inputs:
+      deploy_all:
+        description: "Deploy all Lambdas (Java API, Claims reconciler, Python Lambdas, ShelterRequest processor)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-backend-ap-southeast-2
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  API_HEALTH_URL: https://wg31d4btjd.execute-api.ap-southeast-2.amazonaws.com/health
+  API_FUNCTION: BlanketRun-ApiFunction
+  CLAIMS_RECONCILER_FUNCTION: BlanketRun-ClaimsExpiryReconciler
+  OPTIMIZER_FUNCTION: BlanketRun-OptimizerLambda
+  CLUSTER_ASSIGNER_FUNCTION: BlanketRun-ClusterAssignerLambda
+  SWEEPER_FUNCTION: BlanketRun-BackorderSweeperLambda
+  SHELTER_STREAM_FUNCTION: BlanketRun-ShelterRequestStreamProcessor
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+      python: ${{ steps.filter.outputs.python }}
+      aws_service: ${{ steps.filter.outputs.aws_service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            server:
+              - "server/**"
+              - ".github/workflows/deploy-backend.yml"
+            python:
+              - "python-lambdas/**"
+              - ".github/workflows/deploy-backend.yml"
+            aws_service:
+              - "AWS-Service/**"
+              - ".github/workflows/deploy-backend.yml"
+
+  deploy-python-lambdas:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.python == 'true' || (github.event_name == 'workflow_dispatch' && inputs.deploy_all)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Python Lambda unit tests
+        working-directory: python-lambdas
+        run: python -m unittest discover -s tests -v
+
+      - name: Package Python Lambdas (pure stdlib)
+        working-directory: python-lambdas
+        run: |
+          mkdir -p ../dist
+          zip -qr ../dist/python-lambdas.zip shared lambdas -x '*__pycache__*' '*.pyc'
+          ls -lh ../dist/python-lambdas.zip
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Back up and update Python Lambdas
+        run: |
+          for fn in "$OPTIMIZER_FUNCTION" "$CLUSTER_ASSIGNER_FUNCTION" "$SWEEPER_FUNCTION"; do
+            echo "=== Deploying $fn ==="
+            aws lambda publish-version \
+              --function-name "$fn" \
+              --description "Pre-deploy backup (${GITHUB_SHA::7})" \
+              --query '{Fn:FunctionName,BackupVersion:Version}' --output text
+            aws lambda update-function-code \
+              --function-name "$fn" \
+              --zip-file fileb://dist/python-lambdas.zip \
+              --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text
+            aws lambda wait function-updated --function-name "$fn"
+          done
+
+  deploy-server:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.server == 'true' || (github.event_name == 'workflow_dispatch' && inputs.deploy_all)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run Spring Boot unit & security tests
+        working-directory: server
+        run: mvn -B test -Dtest='!ClaimLifecycleIntegrationTest,!ClaimConcurrencyIntegrationTest,!OpenApiExportTest'
+
+      - name: Package runtime-only Lambda zip (< 50 MB)
+        working-directory: server
+        run: |
+          mkdir -p ../dist/api-pkg/lib
+          mvn -B -DskipTests compile dependency:copy-dependencies \
+            -DincludeScope=runtime \
+            -DoutputDirectory=../dist/api-pkg/lib
+          cp -R target/classes/* ../dist/api-pkg/
+          (cd ../dist/api-pkg && zip -qr ../BlanketRun-ApiFunction.zip .)
+          ls -lh ../dist/BlanketRun-ApiFunction.zip
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Back up and update BlanketRun-ApiFunction & BlanketRun-ClaimsExpiryReconciler
+        run: |
+          for fn in "$API_FUNCTION" "$CLAIMS_RECONCILER_FUNCTION"; do
+            echo "=== Deploying $fn ==="
+            aws lambda publish-version \
+              --function-name "$fn" \
+              --description "Pre-deploy backup (${GITHUB_SHA::7})" \
+              --query '{Fn:FunctionName,BackupVersion:Version}' --output text
+            aws lambda update-function-code \
+              --function-name "$fn" \
+              --zip-file fileb://dist/BlanketRun-ApiFunction.zip \
+              --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text
+            aws lambda wait function-updated --function-name "$fn"
+          done
+
+      - name: Smoke test live /health endpoint
+        run: |
+          for i in 1 2 3 4 5; do
+            CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" "$API_HEALTH_URL" || echo "000")
+            echo "Attempt $i: HTTP $CODE $(cat /tmp/health.json 2>/dev/null || true)"
+            if [ "$CODE" = "200" ]; then
+              exit 0
+            fi
+            sleep 4
+          done
+          exit 1
+
+  deploy-shelter-stream-processor:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.aws_service == 'true' || (github.event_name == 'workflow_dispatch' && inputs.deploy_all)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and package AWS-Service runtime zip
+        working-directory: AWS-Service
+        run: |
+          mkdir -p ../dist/aws-service-pkg/lib
+          mvn -B -DskipTests compile dependency:copy-dependencies \
+            -DincludeScope=runtime \
+            -DoutputDirectory=../dist/aws-service-pkg/lib
+          cp -R target/classes/* ../dist/aws-service-pkg/
+          (cd ../dist/aws-service-pkg && zip -qr ../BlanketRun-ShelterRequestStreamProcessor.zip .)
+          ls -lh ../dist/BlanketRun-ShelterRequestStreamProcessor.zip
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Back up and update BlanketRun-ShelterRequestStreamProcessor
+        run: |
+          aws lambda publish-version \
+            --function-name "$SHELTER_STREAM_FUNCTION" \
+            --description "Pre-deploy backup (${GITHUB_SHA::7})" \
+            --query '{Fn:FunctionName,BackupVersion:Version}' --output text
+          aws lambda update-function-code \
+            --function-name "$SHELTER_STREAM_FUNCTION" \
+            --zip-file fileb://dist/BlanketRun-ShelterRequestStreamProcessor.zip \
+            --query '{Fn:FunctionName,LastUpdateStatus:LastUpdateStatus}' --output text
+          aws lambda wait function-updated --function-name "$SHELTER_STREAM_FUNCTION"
